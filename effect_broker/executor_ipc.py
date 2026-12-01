@@ -757,16 +757,34 @@ class ProcessExecutorClient:
         sender: str,
         recipients: list[str],
         body: str,
+        *,
+        effect: dict[str, Any] | None = None,
+        approved_request_hash: str | None = None,
     ) -> dict[str, Any]:
         """Send a real email via SMTP in the executor subprocess.
 
+        `effect` + `approved_request_hash` carry the approval binding:
+        when present, the subprocess re-verifies the full canonical request at
+        the mutation point and sends to the VERIFIED envelope, not the raw
+        payload fields.
+
         Returns: {"ok": bool, "delivered": list[str], "error": str | None}
         """
+        payload: dict[str, Any] = {
+            "op": "real_smtp_send",
+            "sender": sender,
+            "recipients": recipients,
+            "body": body,
+        }
+        if effect is not None:
+            payload["effect"] = effect
+        if approved_request_hash is not None:
+            payload["approved_request_hash"] = approved_request_hash
         with self._lock:
             resp = send_and_receive(
                 self._path,
                 ExecutorRequest.APPLY_EFFECT,
-                {"op": "real_smtp_send", "sender": sender, "recipients": recipients, "body": body},
+                payload,
             )
         if not resp.get("ok"):
             raise RuntimeError(f"Real SMTP send error: {resp.get('error')}")

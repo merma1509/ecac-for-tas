@@ -879,6 +879,15 @@ class EffectBroker:
 
         return nonce
 
+    def approved_request_for(self, nonce: str) -> ApprovedRequest | None:
+        """Return the stored ApprovedRequest for an approval nonce, or None.
+
+        Shims use this to attach the approval binding (canonical request hash)
+        to the real transport call, so the mutation point can re-verify the
+        full approved request independently of the in-process gate.
+        """
+        return getattr(self, "_approved_requests", {}).get(nonce)
+
     def _has_validated_exception(self, effect: Effect, kind: str, datum_label_name: str) -> bool:
         """True if a broker-recorded, validated exception sanctions this override
 

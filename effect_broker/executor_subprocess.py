@@ -258,6 +258,52 @@ def _verify_content_binding(
     return True, "content-binding-verified"
 
 
+def _verify_smtp_envelope(
+    effect_dict: dict[str, Any] | None, approved_request_hash: str
+) -> tuple[bool, str, str | None, list[str] | None]:
+    """Re-verify the FULL canonical request at the SMTP mutation point.
+
+    The gate checked `request_hash` in the broker process; this is the
+    independent re-check where the message actually leaves. The body binding
+    (`approved_content_hash`) covers only the payload — the envelope (sender,
+    recipients, attachments) is what a swapped-recipient attack abuses, so the
+    whole canonical request is recomputed from the PRESENTED effect and must
+    equal the approved hash.
+
+    Returns (verified, reason, sender, recipients). On success the caller must
+    use the returned sender/recipients — they come from the verified canonical
+    request, never from the raw payload. `sender` may be None when the
+    approved request did not bind one; the caller then keeps the payload's.
+    """
+    if not isinstance(effect_dict, dict):
+        return False, "envelope-binding-missing-effect", None, None
+    try:
+        from effect_broker.executor_ipc import dict_to_effect
+        from effect_broker.model import canonical_request_from_effect
+
+        effect = dict_to_effect(effect_dict)
+    except Exception as exc:
+        return False, f"envelope-effect-undecodable({exc})", None, None
+
+    metadata = effect.metadata
+    acting = metadata.get("acting_account", "")
+    presented_sender = metadata.get("sender")
+    request = canonical_request_from_effect(
+        effect,
+        acting_account=acting if isinstance(acting, str) else "",
+        sender=presented_sender if isinstance(presented_sender, str) else None,
+    )
+    if request.request_hash() != approved_request_hash:
+        return False, "request-hash-mismatch(presented != approved)", None, None
+
+    # complete_targets() carries the primary as "mailto:<addr>" and extras as
+    # bare addresses; RCPT TO needs bare addresses for all of them.
+    verified_recipients = sorted(
+        {r[7:] if r.startswith("mailto:") else r for r in request.recipients}
+    )
+    return True, "envelope-binding-verified", request.sender, verified_recipients
+
+
 # Filesystem confinement (restricted open)
 # Re-export from enforcer.py for backward compatibility and self-documentation.
 # The enforcer module is the canonical source for restricted-open logic.
@@ -1539,6 +1585,56 @@ class ExecutorServer:
                 sender = payload["sender"]
                 recipients = payload["recipients"]
                 body = payload["body"]
+
+                # Envelope binding at the mutation point. When the
+                # commit carried an approval, the FULL canonical request must
+                # re-verify here; the SMTP transaction then uses the verified
+                # sender/recipients, never the raw payload fields.
+                approved_request_hash = payload.get("approved_request_hash")
+                if approved_request_hash is not None:
+                    env_ok, env_reason, env_sender, env_recipients = _verify_smtp_envelope(
+                        payload.get("effect"), approved_request_hash
+                    )
+                    if not env_ok:
+                        return {
+                            "ok": True,
+                            "status": "blocked",
+                            "blocker": "EnvelopeBinding",
+                            "reason": env_reason,
+                        }
+                    # The presented envelope must equal the approved one: a
+                    # payload that does not match is tampering evidence, not
+                    # something to silently correct.
+                    presented_recipients = {str(r) for r in recipients}
+                    if env_recipients is not None and presented_recipients != set(
+                        env_recipients
+                    ):
+                        return {
+                            "ok": True,
+                            "status": "blocked",
+                            "blocker": "EnvelopeBinding",
+                            "reason": (
+                                f"envelope-mismatch(recipients: "
+                                f"approved={sorted(env_recipients)} "
+                                f"presented={sorted(presented_recipients)})"
+                            ),
+                        }
+                    if env_sender is not None and sender != env_sender:
+                        return {
+                            "ok": True,
+                            "status": "blocked",
+                            "blocker": "EnvelopeBinding",
+                            "reason": (
+                                f"envelope-mismatch(sender: "
+                                f"approved={env_sender} presented={sender})"
+                            ),
+                        }
+                    # Use the verified envelope, never the raw payload fields.
+                    if env_sender is not None:
+                        sender = env_sender
+                    if env_recipients is not None:
+                        recipients = env_recipients
+
                 # RSET probe: check each recipient first
                 actual_recipients: list[str] = []
                 bcc_detected = []

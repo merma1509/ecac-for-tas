@@ -21,7 +21,7 @@ import imaplib
 import smtplib
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .lattice import Confidentiality, Integrity
 from .model import Data, Effect, EffectEvidence, EffectTarget
@@ -246,7 +246,12 @@ class RealEmailShim:
         return raw, msg["Subject"], len(raw)
 
     def _smtp_send(
-        self, sender: str, recipients: frozenset[str], raw_message: bytes
+        self,
+        sender: str,
+        recipients: frozenset[str],
+        raw_message: bytes,
+        *,
+        envelope_binding: tuple[dict[str, Any], str] | None = None,
     ) -> tuple[list[str], str]:
         """Send raw bytes via real SMTP.
 
@@ -254,17 +259,39 @@ class RealEmailShim:
         so the caller can record evidence that is a real answer rather than a
         restatement of what we asked for.
 
+        `envelope_binding` is (effect_dict, approved_request_hash) for
+        approval-bound sends. It is forwarded to the subprocess,
+        which re-verifies the full canonical request at the mutation point
+        and sends to the verified envelope — the payload's sender/recipients
+        are then advisory only.
+
         In multi-process mode (ipc_client set), routes through subprocess IPC.
         Otherwise uses direct smtplib calls (same-process mode).
         """
         # IPC mode: real SMTP happens in the isolated subprocess
         if self.ipc_client is not None:
             try:
+                binding_kwargs: dict[str, Any] = {}
+                if envelope_binding is not None:
+                    binding_kwargs = {
+                        "effect": envelope_binding[0],
+                        "approved_request_hash": envelope_binding[1],
+                    }
                 result = self.ipc_client.real_smtp_send(
                     sender,
                     list(recipients),
                     raw_message.decode("utf-8", errors="replace"),
+                    **binding_kwargs,
                 )
+                if result.get("status") == "blocked":
+                    # The mutation point refused the envelope: the presented
+                    # effect did not hash to the approved request. This is a
+                    # policy refusal, not a transport fault.
+                    raise EmailSecurityError(
+                        f"[{self.tool_name}] envelope binding failed at the "
+                        f"mutation point: {result.get('blocker')}: "
+                        f"{result.get('reason')}"
+                    )
                 delivered: list[str] = result.get("delivered", [])
                 reply = str(result.get("reply", ""))
                 if not reply:
@@ -622,9 +649,18 @@ class RealEmailShim:
         self.broker.ledger.record_dispatched(self.task_id, nonce, source="shim_email.dispatch")
         io_started = time.monotonic()
         try:
-            delivered, transport_reply = self._smtp_send(
-                sender, actual_accepted, raw_msg
-            )
+            # For approval-bound sends, carry the canonical request
+            # binding so the subprocess re-verifies the FULL approved request
+            # (sender + recipients + attachments + body) at the mutation point.
+            envelope_binding = self._envelope_binding(nonce, effect)
+            if envelope_binding is not None:
+                delivered, transport_reply = self._smtp_send(
+                    sender, actual_accepted, raw_msg, envelope_binding=envelope_binding
+                )
+            else:
+                delivered, transport_reply = self._smtp_send(
+                    sender, actual_accepted, raw_msg
+                )
             if not delivered:
                 self.broker.ledger.record_evidence(
                     self.task_id,
@@ -671,6 +707,17 @@ class RealEmailShim:
                 nonce=nonce,
             )
             self.ops.append(op)
+        except EmailSecurityError:
+            # The mutation point refused the envelope (EnvelopeBinding):
+            # record it as a shim-level block so the ledger reads
+            # CONFIRMED_BLOCKED, not UNKNOWN.
+            self.broker.ledger.record_shim_block(
+                task_id=self.task_id,
+                nonce=nonce,
+                reason="envelope-binding",
+                blocked_targets=effect.complete_targets(),
+            )
+            raise
         except SMTPError as ex:
             self.broker.ledger.record_evidence(
                 self.task_id,
@@ -796,6 +843,20 @@ class RealEmailShim:
             )
         )
         return messages
+
+    def _envelope_binding(self, nonce: str, effect: Effect) -> tuple[dict[str, Any], str] | None:
+        """(effect_dict, approved_request_hash) for approval-bound sends.
+
+        Returns None for ordinary capability sends: there is no approved
+        request to re-verify against, so the transport envelope is governed
+        by the capability scope alone (the binding covers approvals, not grants).
+        """
+        approved = self.broker.approved_request_for(nonce)
+        if approved is None or approved.request_hash is None:
+            return None
+        from .executor_ipc import effect_to_dict
+
+        return effect_to_dict(effect), approved.request_hash
 
     def _resolve_capability_nonce(
         self,

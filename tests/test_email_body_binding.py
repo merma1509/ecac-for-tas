@@ -107,7 +107,10 @@ def _shim(broker: EffectBroker) -> tuple[RealEmailShim, list[str]]:
         return declared, declared, frozenset()
 
     def capture_send(
-        sender: str, recipients: frozenset[str], raw_message: bytes
+        sender: str,
+        recipients: frozenset[str],
+        raw_message: bytes,
+        **_ignored: Any,
     ) -> tuple[list[str], str]:
         wire.append(raw_message.decode("utf-8", errors="replace"))
         return sorted(recipients), "data=250 OK"
