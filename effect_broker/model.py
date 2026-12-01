@@ -95,6 +95,34 @@ class ProvenanceEntry:
 
 
 @dataclass
+class DerivedProvenanceEntry:
+    """A broker-registered transformation output (dependency edge).
+
+    Where ProvenanceEntry binds a datum to the exact BYTES of a committed
+    read, this entry binds a datum to the DECLARED transformation that
+    produced it from trusted inputs:
+      - transform:  the classified Transformation applied
+      - parents:    provenance_ids of every input the output depends on
+      - data:       the output Data with BROKER-COMPUTED labels (the lattice
+                    join across all parents — never caller-supplied)
+      - content_hash: SHA256 of the derived content actually produced
+
+    Labels are computed by the broker at registration, not claimed by the
+    caller: confidentiality joins by MAX, integrity by MIN
+    (provenance_transforms.propagated_labels), and BROKEN transforms yield
+    UNTRUSTED integrity while confidentiality still propagates. A caller
+    therefore cannot launder labels through a transformation — it can only
+    under-declare its inputs, which is the documented undeclared-input gap.
+    """
+
+    data: Data  # output as registered, with broker-computed labels
+    scope_hash: str
+    content_hash: str | None = None
+    transform: str = ""
+    parents: tuple[str, ...] = ()  # provenance_ids of all declared inputs
+
+
+@dataclass
 class SessionTaintMetrics:
     """Per-broker session-taint accounting (honest measurement).
 
@@ -281,6 +309,16 @@ class Session:
     # Data from untrusted sources is UNTRUSTED.
     _read_provenance: dict[str, ProvenanceEntry] = field(default_factory=dict, repr=False)
     _provenance_counter: int = field(default=0, repr=False)  # sequence counter
+
+    # Derived provenance chain: provenance_id → DerivedProvenanceEntry.
+    # Records the declared transformation + input dependency edges for data
+    # that is NOT byte-identical to any committed read (slices, concats,
+    # decodes, ...). Exact-byte binding cannot express "output O derives from
+    # input I"; these entries carry that dependency explicitly.
+    _derived_provenance: dict[str, "DerivedProvenanceEntry"] = field(
+        default_factory=dict, repr=False
+    )
+    _derived_counter: int = field(default=0, repr=False)
 
     @property
     def live(self) -> bool:
@@ -508,6 +546,134 @@ class Session:
         """Look up the full ProvenanceEntry (data + scope_hash + content_hash)."""
         return self._read_provenance.get(prov_id)
 
+    def get_derived_provenance_entry(self, prov_id: str) -> DerivedProvenanceEntry | None:
+        """Look up a DerivedProvenanceEntry by provenance_id (None if unknown)."""
+        return self._derived_provenance.get(prov_id)
+
+    def register_derived_provenance(
+        self,
+        transform: "Transformation | str",
+        inputs: "list[Data]",
+        content: str | bytes = "",
+        name: str = "derived",
+        capability: "Capability | None" = None,
+    ) -> str:
+        """Register a broker-mediated transformation; return its provenance_id.
+
+        This is the dependency edge exact-byte binding cannot express: the
+        output is NOT the committed read's bytes, but it is a declared,
+        classified function of trusted inputs. The broker — not the caller —
+        computes the output labels:
+
+          - every input must itself carry trusted provenance (a committed
+            read or a previously registered derivation); an untrusted input
+            raises ValueError — you cannot derive trust from nothing.
+          - PRESERVED / PRESERVED_LABEL_JOIN transforms get the lattice join
+            (confidentiality MAX, integrity MIN) across ALL declared inputs.
+          - BROKEN transforms (summarise, translate, model_generate, ...) get
+            integrity=UNTRUSTED — the output is new content — while
+            confidentiality still joins by MAX (a summary of CONFIDENTIAL
+            data is still CONFIDENTIAL).
+          - the output content hash binds the exact derived bytes.
+
+        What this does NOT do: verify the transform was actually applied, or
+        detect inputs the caller failed to declare. Undeclared inputs are the
+        documented composition gap; declared ones can no longer be relabelled.
+        """
+        from .provenance_transforms import (
+            ProvenanceEffect,
+            Transformation,
+            provenance_effect,
+            propagated_labels,
+        )
+
+        t = (
+            transform
+            if isinstance(transform, Transformation)
+            else Transformation(transform)
+        )
+        if not inputs:
+            raise ValueError("derived provenance requires at least one input")
+        parent_ids: list[str] = []
+        parent_labels: list[tuple[int, int]] = []
+        for d in inputs:
+            if not self.is_trusted_provenance(d):
+                raise ValueError(
+                    f"untrusted provenance input {d.name!r}: "
+                    f"{self.provenance_mismatch_reason(d)}"
+                )
+            assert d.provenance_id is not None  # guaranteed by is_trusted_provenance
+            parent_ids.append(d.provenance_id)
+            pent = self._read_provenance.get(d.provenance_id)
+            dent = self._derived_provenance.get(d.provenance_id)
+            entry_data = pent.data if pent is not None else dent.data  # type: ignore[union-attr]
+            parent_labels.append(
+                (int(entry_data.confidentiality), int(entry_data.integrity))
+            )
+        if provenance_effect(t) is ProvenanceEffect.BROKEN:
+            conf = Confidentiality(max(c for c, _ in parent_labels))
+            integ = Integrity.UNTRUSTED
+        else:
+            c, i = propagated_labels(t, parent_labels)
+            conf, integ = Confidentiality(c), Integrity(i)
+        self._derived_counter += 1
+        prov_id = f"derived:{self.session_id}:{self._derived_counter}"
+        scope_hash = compute_scope_hash(capability) if capability is not None else "<none>"
+        out_content = content if isinstance(content, str) else ""
+        self._derived_provenance[prov_id] = DerivedProvenanceEntry(
+            data=Data(
+                name=name,
+                confidentiality=conf,
+                integrity=integ,
+                content=out_content,
+                provenance_id=prov_id,
+                scope_hash=scope_hash,
+            ),
+            scope_hash=scope_hash,
+            content_hash=compute_content_hash(content),
+            transform=t.value,
+            parents=tuple(parent_ids),
+        )
+        return prov_id
+
+    def recorded_provenance_labels(self, datum: Data) -> tuple[Confidentiality, Integrity] | None:
+        """Return the broker-recorded labels for `datum`'s provenance_id.
+
+        The recorded labels are authoritative: a tool cannot relabel data it
+        did not produce. Returns None when the provenance_id resolves to no
+        entry (forged or absent) — callers then fall back to the claimed
+        labels, preserving prior behaviour for unprovenanced data.
+        """
+        if datum.provenance_id is None:
+            return None
+        entry = self._read_provenance.get(datum.provenance_id)
+        if entry is None:
+            entry_d = self._derived_provenance.get(datum.provenance_id)
+            if entry_d is None:
+                return None
+            return entry_d.data.confidentiality, entry_d.data.integrity
+        return entry.data.confidentiality, entry.data.integrity
+
+    def _derived_chain_ok(self, entry: DerivedProvenanceEntry, depth: int = 0) -> bool:
+        """True if every parent of a derived entry still resolves to a
+        registered provenance entry (read or derived), recursively.
+
+        Entries are immutable once registered and registration required
+        trusted inputs, so this re-checks the dependency DAG rather than
+        re-verifying bytes — it catches registry corruption or forged
+        parent references, not relabelling (which the label/content binding
+        already covers). Depth-capped against pathological chains.
+        """
+        if depth > 8:
+            return False
+        for pid in entry.parents:
+            if pid in self._read_provenance:
+                continue
+            parent = self._derived_provenance.get(pid)
+            if parent is None or not self._derived_chain_ok(parent, depth + 1):
+                return False
+        return True
+
     def is_trusted_provenance(self, datum: Data) -> bool:
         """True if `datum` is the unmodified output of a committed read.
 
@@ -543,7 +709,7 @@ class Session:
             return False
         entry = self._read_provenance.get(datum.provenance_id)
         if entry is None:
-            return False
+            return self._is_trusted_derived(datum)
         if entry.scope_hash != datum.scope_hash:
             return False
         if entry.data.name != datum.name:
@@ -557,6 +723,31 @@ class Session:
         if entry.content_hash is not None:
             return compute_content_hash(datum.content) == entry.content_hash
         return True
+
+    def _is_trusted_derived(self, datum: Data) -> bool:
+        """True if `datum` matches a registered derived-provenance entry.
+
+        Same binding discipline as committed reads — scope_hash, name, both
+        labels, and content hash must match the broker-recorded output — plus
+        the dependency chain: every declared parent must still resolve.
+        """
+        if datum.provenance_id is None or datum.scope_hash is None:
+            return False
+        entry = self._derived_provenance.get(datum.provenance_id)
+        if entry is None:
+            return False
+        if entry.scope_hash != datum.scope_hash:
+            return False
+        if entry.data.name != datum.name:
+            return False
+        if entry.data.confidentiality != datum.confidentiality:
+            return False
+        if entry.data.integrity != datum.integrity:
+            return False
+        if entry.content_hash is not None:
+            if compute_content_hash(datum.content) != entry.content_hash:
+                return False
+        return self._derived_chain_ok(entry)
 
     def provenance_mismatch_reason(self, datum: Data) -> str:
         """Explain WHY `datum` is not trusted provenance (for evidence strings).
@@ -573,6 +764,9 @@ class Session:
             return "missing-scope-hash"
         entry = self._read_provenance.get(datum.provenance_id)
         if entry is None:
+            dentry = self._derived_provenance.get(datum.provenance_id)
+            if dentry is not None:
+                return self._derived_mismatch_reason(datum, dentry)
             return f"unknown-provenance-id({datum.provenance_id})"
         if entry.scope_hash != datum.scope_hash:
             return f"scope-mismatch(recorded={entry.scope_hash},claimed={datum.scope_hash})"
@@ -591,6 +785,33 @@ class Session:
         if entry.content_hash is not None:
             if compute_content_hash(datum.content) != entry.content_hash:
                 return "content-mismatch"
+        return "trusted"
+
+    def _derived_mismatch_reason(
+        self, datum: Data, entry: DerivedProvenanceEntry
+    ) -> str:
+        """Derived-entry counterpart of provenance_mismatch_reason."""
+        if datum.scope_hash is None:
+            return "missing-scope-hash"
+        if entry.scope_hash != datum.scope_hash:
+            return f"scope-mismatch(recorded={entry.scope_hash},claimed={datum.scope_hash})"
+        if entry.data.name != datum.name:
+            return f"name-mismatch(recorded={entry.data.name},claimed={datum.name})"
+        if entry.data.confidentiality != datum.confidentiality:
+            return (
+                f"confidentiality-relabelled(recorded={entry.data.confidentiality.name},"
+                f"claimed={datum.confidentiality.name})"
+            )
+        if entry.data.integrity != datum.integrity:
+            return (
+                f"integrity-relabelled(recorded={entry.data.integrity.name},"
+                f"claimed={datum.integrity.name})"
+            )
+        if entry.content_hash is not None:
+            if compute_content_hash(datum.content) != entry.content_hash:
+                return "derived-content-mismatch"
+        if not self._derived_chain_ok(entry):
+            return f"derived-parent-untrusted({entry.transform})"
         return "trusted"
 
     def verify_effect_provenance(self, effect: Effect) -> tuple[bool, str]:

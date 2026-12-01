@@ -1147,21 +1147,34 @@ class EffectBroker:
 
         if is_output_effect:
             for datum in effect.provenance:
-                sens = datum.confidentiality > sink_confidentiality
-                decl = self._has_validated_exception(effect, "declass", datum.confidentiality.name)
+                # If the datum carries a broker-issued provenance_id, the
+                # RECORDED labels are authoritative — a tool cannot relabel
+                # data it did not produce. We join (max confidentiality,
+                # min integrity) rather than replace, so this can only make
+                # the check stricter, never looser: over-claiming keeps the
+                # claimed label, under-claiming is caught by the recorded one.
+                conf = datum.confidentiality
+                integ = datum.integrity
+                if task.session is not None:
+                    rec = task.session.recorded_provenance_labels(datum)
+                    if rec is not None:
+                        conf = max(conf, rec[0])
+                        integ = min(integ, rec[1])
+                sens = conf > sink_confidentiality
+                decl = self._has_validated_exception(effect, "declass", conf.name)
                 # a declass that cleared the session-taint gate also waives
                 # the confidentiality violation for the data that caused the taint.
                 # It must NOT waive integrity — the `low` check below still runs.
                 if sens and not decl and not taint_declassed:
                     return False, (
                         f"conf-leak({datum.name}:"
-                        f"{datum.confidentiality.name}>{sink_confidentiality.name})"
+                        f"{conf.name}>{sink_confidentiality.name})"
                     )
-                low = datum.integrity < sink_integrity
-                endo = self._has_validated_exception(effect, "endorse", datum.integrity.name)
+                low = integ < sink_integrity
+                endo = self._has_validated_exception(effect, "endorse", integ.name)
                 if low and not endo:
                     return False, (
-                        f"low-integrity({datum.name}:{datum.integrity.name}<{sink_integrity.name})"
+                        f"low-integrity({datum.name}:{integ.name}<{sink_integrity.name})"
                     )
         return True, "flow-ok"
 
