@@ -50,6 +50,39 @@ from .model import EffectEvidence
 #: bypass-shaped gap. Splitting them is what makes P4-2 checkable.
 DISPOSITION_UNKNOWN = "dispatched_outcome_unknown"
 
+#: Observation sources that mean "the effect was NOT applied".
+#: These can come from gate rejection (broker/executor/subprocess) or shim-level
+#: checks (BCC detection, capability mismatch, envelope binding). All mean
+#: "no state change". `shim.*` is matched by prefix because record_shim_block
+#: derives the source from a free-form reason — enumerating reasons here would
+#: silently reclassify a new block reason as a commit.
+_BLOCKED_SOURCES = frozenset(
+    {
+        "broker.commit:BLOCKED",
+        "executor.execute:BLOCKED",
+        "subprocess.gate:BLOCKED",
+        "subprocess.apply:BLOCKED",
+    }
+)
+
+
+def _is_blocked_source(source: str) -> bool:
+    return source in _BLOCKED_SOURCES or source.startswith("shim.")
+
+
+def _norm_target(target: str) -> str:
+    """Canonical comparison form for a target across record kinds.
+
+    The store/ledger records `mailto:<addr>` while the transport reports the
+    bare address; both name the same endpoint. Stripping the scheme prefix is
+    the only normalization — anything else would conflate distinct targets.
+    """
+    return target[7:] if target.startswith("mailto:") else target
+
+
+def _norm_targets(targets: frozenset[str] | None) -> frozenset[str]:
+    return frozenset(_norm_target(t) for t in (targets or frozenset()))
+
 
 def _journal_segments(path: str) -> list[str]:
     """Journal files to replay, oldest first.
@@ -563,32 +596,21 @@ class IndependentEffectLedger:
         auth_entries = self._authorizations.get(key, [])
         obs_entries = self._observations.get(key, [])
 
-        # Sources that indicate the effect was explicitly blocked (not applied)
-        # These can come from gate rejection (broker/executor) or shim-level
-        # checks (BCC detection, capability mismatch). All mean "no state change"
-        BLOCKED_SOURCES = frozenset(
-            {
-                "broker.commit:BLOCKED",
-                "executor.execute:BLOCKED",
-                "subprocess.gate:BLOCKED",
-                "subprocess.apply:BLOCKED",
-                "shim.bcc",
-                "shim.capability-mismatch",
-            }
-        )
-
         if not auth_entries:
             # No authorization record
             # Two cases:
-            # 1. Obs WITHOUT shim source → possible unauthorized effect (UNKNOWN)
-            #    Example: store mutated directly without broker involvement
-            # 2. Obs WITH shim source only → confirmed blocked, no auth needed
-            #    Example: BCC detection in shim blocks before broker.gate()
-            #    The shim's record IS the observation (equivalent to broker auth)
+            # 1. Obs that are NOT all blocked-source → possible unauthorized
+            #    effect (UNKNOWN). Example: store mutated directly without
+            #    broker involvement.
+            # 2. Obs that are ALL blocked-source → confirmed blocked, no auth
+            #    needed. A block claims nothing was applied, so it needs no
+            #    authorization to be believed — this already covered shim.*
+            #    blocks (BCC detection, envelope binding) and now covers
+            #    gate-rejected commits too, which no longer record an
+            #    authorization entry at all.
             if obs_entries:
-                has_shim_source = any(entry.source.startswith("shim.") for entry in obs_entries)
-                all_blocked = all(entry.source.startswith("shim.") for entry in obs_entries)
-                if has_shim_source and all_blocked:
+                all_blocked = all(_is_blocked_source(entry.source) for entry in obs_entries)
+                if all_blocked:
                     return LedgerVerdict.CONFIRMED_BLOCKED
                 return UnknownLedgerResult(
                     reason=f"observed_without_authorization(task={task_id},nonce={nonce})"
@@ -615,7 +637,7 @@ class IndependentEffectLedger:
         blocked_entries: list[LedgerEntry] = []
         failed_entries: list[LedgerEntry] = []  # executor.apply returned False
         for entry in obs_entries:
-            if entry.source in BLOCKED_SOURCES:
+            if _is_blocked_source(entry.source):
                 blocked_entries.append(entry)
             elif ":FAILED" in entry.source or entry.source == "executor.apply:FAILED":
                 # Executor confirmed the effect was attempted but could not be applied
@@ -665,7 +687,35 @@ class IndependentEffectLedger:
                     "effect applied more than once; "
                     "one-effect-per-authorization violated"
                 )
-            # A commit needs a measurement, not the executor's own assertion.
+            # A commit needs a measurement, not the executor's own assertion —
+            # and the measurement must describe THIS operation. Evidence whose
+            # targets do not intersect the committed observation's targets
+            # measured something else: "some commit happened for this nonce" is
+            # not "this effect landed". The check is intersection, not equality,
+            # because the two records legitimately differ in granularity: the
+            # identity log records every target the apply touched (parent dir +
+            # file) while transport evidence records only what was measured
+            # (the file). Evidence must also stay inside the authorized set —
+            # a measurement outside it cannot back an authorized commit.
+            # Targets are compared normalized (mailto: vs the bare transport
+            # address name the same endpoint).
+            committed_evidences = [
+                ev for ev in self._evidences.get(key, []) if ev.outcome == "committed"
+            ]
+            auth_norm = _norm_targets(authorized_targets)
+            if committed_evidences:
+                for entry in committed_entries:
+                    obs_norm = _norm_targets(entry.observed_targets)
+                    if not any(
+                        (ev_norm := _norm_targets(ev.observed_targets)) & obs_norm
+                        and ev_norm <= auth_norm
+                        for ev in committed_evidences
+                    ):
+                        return UnknownLedgerResult(
+                            reason=f"evidence_mismatch(task={task_id},nonce={nonce},"
+                            f"observed={sorted(obs_norm)},"
+                            f"evidence={[sorted(_norm_targets(ev.observed_targets)) for ev in committed_evidences]})"
+                        )
             backing = self.evidence_for(task_id, nonce)
             if backing is None:
                 return UnknownLedgerResult(
@@ -720,6 +770,15 @@ class IndependentEffectLedger:
         unauthorized_observed = observed_keys - authorized_keys
         for key in unauthorized_observed:
             task_id, nonce = key
+            # An observation set that is ENTIRELY blocked-source is a denied
+            # effect, not an unauthorized one: gate rejections no longer write
+            # an authorization entry, so their BLOCKED observations legitimately
+            # have no matching auth. verify() already calls this
+            # CONFIRMED_BLOCKED; flagging it here would report every rejected
+            # commit as a mediation failure.
+            obs = self._observations.get(key, [])
+            if obs and all(_is_blocked_source(e.source) for e in obs):
+                continue
             failures.append(
                 f"UNKNOWN(observed_without_authorization(task={task_id},nonce={nonce}))"
             )
@@ -783,10 +842,11 @@ class IndependentEffectLedger:
         obs_entries = self._observations.get(key, [])
 
         if not auth_entries:
-            # No authorization: either a shim-level block (legitimate, observable)
-            # or an effect nobody authorized. The latter must never read as
-            # denied-by-policy, so it stays `unknown`.
-            if obs_entries and all(e.source.startswith("shim.") for e in obs_entries):
+            # No authorization: either a blocked effect (legitimate, observable
+            # — gate rejections and shim blocks no longer need an auth entry to
+            # be believed) or an effect nobody authorized. The latter must
+            # never read as denied-by-policy, so it stays `unknown`.
+            if obs_entries and all(_is_blocked_source(e.source) for e in obs_entries):
                 return OUTCOME_DENIED
             return OUTCOME_UNKNOWN
 
@@ -834,9 +894,7 @@ class IndependentEffectLedger:
             # Attempted, did not complete. May still have landed -> also unknown,
             # but reported separately so the two causes stay distinguishable.
             return OUTCOME_FAILED
-        if any(
-            e.source in _DENYING_SOURCES or e.source.startswith("shim.") for e in obs_entries
-        ):
+        if any(_is_blocked_source(e.source) for e in obs_entries):
             return OUTCOME_DENIED
         # No observation source decided it, and there is no evidence to consult.
         return OUTCOME_UNKNOWN
@@ -943,14 +1001,9 @@ _COMMITTING_SOURCES = frozenset({"executor.apply", "subprocess.apply"})
 _FAILED_SOURCES = frozenset({"executor.apply:FAILED", "subprocess.apply:FAILED"})
 
 #: Sources that prove a predicate or shim check rejected the effect.
-_DENYING_SOURCES = frozenset(
-    {
-        "executor.execute:BLOCKED",
-        "subprocess.gate:BLOCKED",
-        "subprocess.apply:BLOCKED",
-        "broker.commit:BLOCKED",
-    }
-)
+#: Same set as _BLOCKED_SOURCES — a denied observation means "no state change"
+#: whether it was recorded by the gate or by a shim-level check.
+_DENYING_SOURCES = _BLOCKED_SOURCES
 
 
 # Outcome accounting

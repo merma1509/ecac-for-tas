@@ -189,13 +189,17 @@ class IsolatedExecutor:
         allow = gate_result.allow
         evidence = gate_result.evidence
 
-        # Record authorization — ledger observes gate decision
+        # Authorization is recorded ONLY when the gate allowed the effect.
+        # Recording it unconditionally made rejected operations indistinguishable
+        # from authorized ones: verify() merges authorized_targets across every
+        # entry, so a rejected attempt's CLAIMED targets widened the set that
+        # committed observations are checked against — a bypass could then land
+        # on a target that was only ever requested-and-denied.
         actual_task_id = gate_result.task.task_id
-        self.ledger.record_authorization(
-            actual_task_id, nonce, authorized_targets, source="executor.execute"
-        )
-
         if allow:
+            self.ledger.record_authorization(
+                actual_task_id, nonce, authorized_targets, source="executor.execute"
+            )
             # Content binding verification (gate↔execute coupling).
             # RealFileShim computes authorized_content_hash BEFORE broker.commit()
             # and stores it in Commit.authorized_content_hash. The executor verifies
@@ -509,13 +513,16 @@ class SubprocessExecutor:
         allow = gate_result.allow
         evidence = gate_result.evidence
 
-        # Record authorization — ledger observes gate decision
+        # Authorization is recorded ONLY when the gate allowed the effect —
+        # same rule as the same-process path: a rejected operation is not an
+        # authorization, and its claimed targets must not widen the ledger's
+        # authorized set.
         actual_task_id = gate_result.task.task_id
-        self.ledger.record_authorization(
-            actual_task_id, nonce, authorized_targets, source="subprocess.gate"
-        )
 
         if allow:
+            self.ledger.record_authorization(
+                actual_task_id, nonce, authorized_targets, source="subprocess.gate"
+            )
             # Phase 2: Atomic commit in subprocess with session sync
             if self._client is None:
                 raise RuntimeError("SubprocessExecutor: no IPC client available")

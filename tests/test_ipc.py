@@ -594,8 +594,9 @@ class TestBrokerWithProcessLedgerClient:
             if socket_path.exists():
                 socket_path.unlink(missing_ok=True)
 
-    def test_broker_blocked_effect_records_auth_only(self, tmp_path: Path) -> None:
-        """BLOCKed effect: authorization recorded, but observation has None + BLOCKED source."""
+    def test_broker_blocked_effect_records_no_authorization(self, tmp_path: Path) -> None:
+        """BLOCKed effect: NO authorization entry — a rejection is not an
+        authorization. Observation has None + BLOCKED source only."""
         import threading
         import uuid
 
@@ -645,8 +646,10 @@ class TestBrokerWithProcessLedgerClient:
             assert allow is False
             assert ev["primary_blocker"] == "Auth"
 
-            # Authorization was recorded (gate evaluates predicates, including Auth)
-            assert client.authorization_count() == 1
+            # NO authorization was recorded: the gate rejected, and a rejected
+            # operation is not an authorization (its claimed targets must not
+            # widen the ledger's authorized set).
+            assert client.authorization_count() == 0
             # Observation recorded with None + BLOCKED source
             assert client.observation_count() == 1
 
