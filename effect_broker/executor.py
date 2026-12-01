@@ -198,7 +198,15 @@ class IsolatedExecutor:
         actual_task_id = gate_result.task.task_id
         if allow:
             self.ledger.record_authorization(
-                actual_task_id, nonce, authorized_targets, source="executor.execute"
+                actual_task_id,
+                nonce,
+                authorized_targets,
+                source="executor.execute",
+                content_hash=(
+                    commit.authorized_content_hash
+                    if commit.authorized_content_hash is not None
+                    else gate_result.effect.compute_content_hash()
+                ),
             )
             # Content binding verification (gate↔execute coupling).
             # RealFileShim computes authorized_content_hash BEFORE broker.commit()
@@ -521,7 +529,15 @@ class SubprocessExecutor:
 
         if allow:
             self.ledger.record_authorization(
-                actual_task_id, nonce, authorized_targets, source="subprocess.gate"
+                actual_task_id,
+                nonce,
+                authorized_targets,
+                source="subprocess.gate",
+                content_hash=(
+                    commit.authorized_content_hash
+                    if commit.authorized_content_hash is not None
+                    else gate_result.effect.compute_content_hash()
+                ),
             )
             # Phase 2: Atomic commit in subprocess with session sync
             if self._client is None:

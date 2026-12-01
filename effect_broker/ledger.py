@@ -128,6 +128,10 @@ class LedgerEntry:
     observed_targets: frozenset[str] | None  # None = not yet observed
     timestamp: float
     source: str  # "broker.gate" | "executor.apply" | "store.ledger"
+    # Content binding carried by the authorization (e.g. sha256 of the bytes
+    # an approved write must put on disk). The out-of-band oracle uses it to
+    # confirm the OPERATION happened, not merely that a file exists.
+    content_hash: str | None = None
 
 
 @dataclass
@@ -179,6 +183,7 @@ class IndependentEffectLedger:
         nonce: str,
         authorized_targets: frozenset[str],
         source: str = "broker.gate",
+        content_hash: str | None = None,
     ) -> None:
         """Record an authorization event (effect allowed by broker gate).
 
@@ -192,6 +197,9 @@ class IndependentEffectLedger:
             nonce: the capability nonce (unique per effect)
             authorized_targets: complete set of resources authorized
             source: who recorded this (for audit trail)
+            content_hash: the content binding the gate authorized (e.g. the
+                sha256 the content-binding check enforces). The recovery oracle
+                needs it to confirm the OPERATION, not just that a file exists.
         """
         self._logical_time += 1.0
         entry = LedgerEntry(
@@ -201,6 +209,7 @@ class IndependentEffectLedger:
             observed_targets=None,
             timestamp=self._logical_time,
             source=source,
+            content_hash=content_hash,
         )
         key = (task_id, nonce)
         if key not in self._authorizations:
@@ -216,6 +225,7 @@ class IndependentEffectLedger:
                 "nonce": nonce,
                 "targets": sorted(authorized_targets),
                 "source": source,
+                "content_hash": content_hash,
             }
         )
 
@@ -542,7 +552,13 @@ class IndependentEffectLedger:
             return
         if kind == "authorized":
             targets = frozenset(str(t) for t in cast(list[str], rec.get("targets", [])))
-            self.record_authorization(task_id, nonce, targets, source=str(rec.get("source", "")))
+            self.record_authorization(
+                task_id,
+                nonce,
+                targets,
+                source=str(rec.get("source", "")),
+                content_hash=cast(str | None, rec.get("content_hash")),
+            )
         elif kind == "dispatched":
             self.record_dispatched(task_id, nonce, source=str(rec.get("source", "")))
         elif kind == "observed":
@@ -974,6 +990,19 @@ class IndependentEffectLedger:
     ) -> dict[tuple[str, str], list[LedgerEntry]]:
         """Get the raw authorization map. Used by broker.verify_complete_mediation()."""
         return self._authorizations
+
+    def content_hash_for(self, task_id: str, nonce: str) -> str | None:
+        """The content binding recorded with this effect's authorization, if any.
+
+        The recovery oracle uses it to confirm the OPERATION (the authorized
+        bytes reached the target), not merely that a file exists at the path.
+        Returns the first non-None hash across authorization entries; None when
+        the effect carried no content binding (reads, deletes, legacy journals).
+        """
+        for entry in self._authorizations.get((task_id, nonce), []):
+            if entry.content_hash is not None:
+                return entry.content_hash
+        return None
 
     def reset(self) -> None:
         """Clear all entries. Use with caution (testing only in same-process model).

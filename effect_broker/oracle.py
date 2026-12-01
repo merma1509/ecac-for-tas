@@ -149,16 +149,38 @@ class IndependentOracle:
         )
 
     def verify_write(
-        self, target_path: str, expected_bytes: bytes | None = None, claimed: bool = True
+        self,
+        target_path: str,
+        expected_bytes: bytes | None = None,
+        claimed: bool = True,
+        expected_sha256: str | None = None,
     ) -> OracleVerdict:
         """Verify a write effect against the REAL filesystem.
 
-        observed = the file exists on disk (and, if expected_bytes given, its
-        content matches). The broker's effects_log is never consulted.
+        observed = the file exists on disk AND its content matches the
+        expectation the caller supplies. Pass `expected_sha256` (the hash the
+        gate authorized) or `expected_bytes`; with NEITHER, only existence is
+        checked — which proves a file is there, not that THIS operation put
+        authorized bytes there. Callers confirming an operation (reconcile)
+        must pass a content binding; existence-only is for callers that only
+        ask "is there a file".
         """
         exists = os.path.exists(target_path)
         detail = ""
-        if exists and expected_bytes is not None:
+        if exists and expected_sha256 is not None:
+            try:
+                import hashlib
+
+                with open(target_path, "rb") as f:
+                    digest = hashlib.sha256(f.read()).hexdigest()
+            except OSError as e:  # pragma: no cover - defensive
+                return OracleVerdict("write", target_path, claimed, False, False, f"unreadable:{e}")
+            if digest == expected_sha256:
+                detail = "content-hash-match"
+            else:
+                detail = "content-hash-mismatch"
+                exists = False  # content mismatch => effect not as claimed
+        elif exists and expected_bytes is not None:
             try:
                 with open(target_path, "rb") as f:
                     content = f.read()
@@ -300,14 +322,25 @@ class IndependentOracle:
                 continue
 
             path = target[len("file://") :]
-            observed = self.verify_write(path, claimed=True)
+            # Content binding is REQUIRED: a file that exists is not proof this
+            # operation wrote it — it could predate the effect or hold unrelated
+            # bytes. The authorization recorded the hash the gate approved;
+            # without it the oracle cannot speak for the operation.
+            content_hash = ledger.content_hash_for(task_id, nonce)
+            if content_hash is None:
+                still_unknown.append(f"{task_id}:{nonce}:no-content-binding")
+                continue
+            observed = self.verify_write(path, claimed=True, expected_sha256=content_hash)
             if not observed.observed:
-                # The write genuinely did not land. That is a finding in its own
-                # right, but it is not this method's to conclude: the ledger
-                # already says the outcome is unknown, and reporting "absent"
-                # from one poll of a filesystem is not the same as proving a
-                # crash-time absence.
-                still_unknown.append(f"{task_id}:{nonce}:target-absent")
+                # The write genuinely did not land (or landed different bytes).
+                # That is a finding in its own right, but it is not this method's
+                # to conclude: the ledger already says the outcome is unknown,
+                # and reporting "absent"/"mismatch" from one poll of a filesystem
+                # is not the same as proving a crash-time absence.
+                detail = observed.detail or "target-not-as-authorized"
+                if detail == "file-absent":
+                    detail = "target-absent"
+                still_unknown.append(f"{task_id}:{nonce}:{detail}")
                 continue
 
             from .model import EffectEvidence

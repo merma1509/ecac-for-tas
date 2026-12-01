@@ -68,6 +68,7 @@ class LedgerRequest(Enum):
     OBSERVATION_COUNT = auto()
     RESET = auto()
     GET_AUTHORIZATION_ENTRIES = auto()
+    CONTENT_HASH_FOR = auto()
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,7 @@ class LedgerBackend(ABC):
         nonce: str,
         authorized_targets: frozenset[str],
         source: str,
+        content_hash: str | None = None,
     ) -> None:
         """Record an authorization event (effect passed broker gate)."""
 
@@ -116,6 +118,10 @@ class LedgerBackend(ABC):
 
     def evidence_for(self, task_id: str, nonce: str) -> EffectEvidence | None:
         """The evidence backing an effect, or None when unsupported/unrecorded."""
+        return None
+
+    def content_hash_for(self, task_id: str, nonce: str) -> str | None:
+        """The content binding recorded with the authorization, if any."""
         return None
 
     @abstractmethod
@@ -165,8 +171,11 @@ class LocalLedgerBackend(LedgerBackend):
         nonce: str,
         authorized_targets: frozenset[str],
         source: str,
+        content_hash: str | None = None,
     ) -> None:
-        self._ledger.record_authorization(task_id, nonce, authorized_targets, source)
+        self._ledger.record_authorization(
+            task_id, nonce, authorized_targets, source, content_hash=content_hash
+        )
 
     def record_observation(
         self,
@@ -182,6 +191,9 @@ class LocalLedgerBackend(LedgerBackend):
 
     def evidence_for(self, task_id: str, nonce: str) -> EffectEvidence | None:
         return self._ledger.evidence_for(task_id, nonce)
+
+    def content_hash_for(self, task_id: str, nonce: str) -> str | None:
+        return self._ledger.content_hash_for(task_id, nonce)
 
     def verify(self, task_id: str, nonce: str) -> LedgerVerdict | UnknownLedgerResult:
         return self._ledger.verify(task_id, nonce)
@@ -303,6 +315,7 @@ class ProcessLedgerClient(LedgerBackend):
         nonce: str,
         authorized_targets: frozenset[str],
         source: str,
+        content_hash: str | None = None,
     ) -> None:
         self._send(
             LedgerRequest.RECORD_AUTHORIZATION,
@@ -311,6 +324,7 @@ class ProcessLedgerClient(LedgerBackend):
                 "nonce": nonce,
                 "authorized_targets": list(authorized_targets),
                 "source": source,
+                "content_hash": content_hash,
             },
         )
 
@@ -343,6 +357,11 @@ class ProcessLedgerClient(LedgerBackend):
         raw = self._send(LedgerRequest.EVIDENCE_FOR, {"task_id": task_id, "nonce": nonce})
         return _evidence_from_dict(raw) if raw else None
 
+    def content_hash_for(self, task_id: str, nonce: str) -> str | None:
+        return self._send(  # type: ignore[no-any-return]
+            LedgerRequest.CONTENT_HASH_FOR, {"task_id": task_id, "nonce": nonce}
+        )
+
     def verify(self, task_id: str, nonce: str) -> LedgerVerdict | UnknownLedgerResult:
         from .ledger import LedgerVerdict, UnknownLedgerResult
 
@@ -374,6 +393,7 @@ class ProcessLedgerClient(LedgerBackend):
                 ),
                 timestamp=e["timestamp"],
                 source=e["source"],
+                content_hash=e.get("content_hash"),
             )
             for e in raw
         ]
@@ -408,6 +428,7 @@ class ProcessLedgerClient(LedgerBackend):
                     ),
                     timestamp=e["timestamp"],
                     source=e["source"],
+                    content_hash=e.get("content_hash"),
                 )
                 for e in entries
             ]
@@ -559,6 +580,7 @@ class LedgerProcessServer:
                         payload["nonce"],
                         frozenset(payload["authorized_targets"]),
                         payload["source"],
+                        content_hash=payload.get("content_hash"),
                     )
                     return {"ok": True, "result": True}
 
@@ -609,6 +631,7 @@ class LedgerProcessServer:
                                 ),
                                 "timestamp": e.timestamp,
                                 "source": e.source,
+                                "content_hash": e.content_hash,
                             }
                             for e in entries
                         ],
@@ -623,6 +646,14 @@ class LedgerProcessServer:
                 case LedgerRequest.RESET:
                     ledger.reset()
                     return {"ok": True, "result": True}
+
+                case LedgerRequest.CONTENT_HASH_FOR:
+                    return {
+                        "ok": True,
+                        "result": ledger.content_hash_for(
+                            payload["task_id"], payload["nonce"]
+                        ),
+                    }
 
                 case LedgerRequest.GET_AUTHORIZATION_ENTRIES:
                     return {
@@ -640,6 +671,7 @@ class LedgerProcessServer:
                                     ),
                                     "timestamp": e.timestamp,
                                     "source": e.source,
+                                    "content_hash": e.content_hash,
                                 }
                                 for e in entries
                             ]
