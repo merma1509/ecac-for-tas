@@ -653,6 +653,18 @@ class IndependentEffectLedger:
                     f"auth_count={len(auth_entries)},"
                     f"committed_count={only_committed_count})"
                 )
+            # A re-authorized replay has equal auth and committed counts, so
+            # over-observed cannot see it: the effect still mutated external
+            # state more than once. One authorization yields at most one
+            # commit — anything above that is a violation, never a clean
+            # CONFIRMED_COMMITTED.
+            if len(committed_entries) > 1:
+                return UnknownLedgerResult(
+                    reason=f"repeated-commit(task={task_id},nonce={nonce},"
+                    f"committed_count={len(committed_entries)}): "
+                    "effect applied more than once; "
+                    "one-effect-per-authorization violated"
+                )
             # A commit needs a measurement, not the executor's own assertion.
             backing = self.evidence_for(task_id, nonce)
             if backing is None:
