@@ -109,7 +109,7 @@ def test_fingerprint_baseline_misses_violations() -> None:
 def test_selectors_stay_inside_manifest() -> None:
     """A selector returning an unknown guarantee name would silently probe
     nothing — every selection must be a subset of the manifest."""
-    from effect_broker.change_experiments import SELECTORS, GUARANTEE_PROBES
+    from effect_broker.change_experiments import GUARANTEE_PROBES, SELECTORS
     from effect_broker.guarantee_manifest import MANIFEST
 
     for spec in CHANGE_SUITE:

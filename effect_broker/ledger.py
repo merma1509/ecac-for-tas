@@ -731,10 +731,16 @@ class IndependentEffectLedger:
                         and ev_norm <= auth_norm
                         for ev in committed_evidences
                     ):
+                        evidence_summary = [
+                            sorted(_norm_targets(ev.observed_targets))
+                            for ev in committed_evidences
+                        ]
                         return UnknownLedgerResult(
-                            reason=f"evidence_mismatch(task={task_id},nonce={nonce},"
-                            f"observed={sorted(obs_norm)},"
-                            f"evidence={[sorted(_norm_targets(ev.observed_targets)) for ev in committed_evidences]})"
+                            reason=(
+                                f"evidence_mismatch(task={task_id},nonce={nonce},"
+                                f"observed={sorted(obs_norm)},"
+                                f"evidence={evidence_summary})"
+                            )
                         )
             backing = self.evidence_for(task_id, nonce)
             if backing is None:

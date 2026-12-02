@@ -33,7 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -58,7 +58,7 @@ def _enc(v: object) -> object:
     return v
 
 
-def canonical_action(effect: "Effect") -> str:
+def canonical_action(effect: Effect) -> str:
     """Canonical action identity — what the permit and sink both bind (C5)."""
     doc = {
         "etype": effect.etype,
@@ -70,7 +70,7 @@ def canonical_action(effect: "Effect") -> str:
     return json.dumps(doc, sort_keys=True, separators=(",", ":"))
 
 
-def _value_digest(datum: "Data") -> str:
+def _value_digest(datum: Data) -> str:
     return hashlib.sha256(
         f"{datum.name}:{getattr(datum, 'content', '')}".encode()
     ).hexdigest()
@@ -99,7 +99,7 @@ class ContinuityBroker:
     def register_action(
         self,
         task_id: str,
-        effect: "Effect",
+        effect: Effect,
         expires_at: float | None = None,
         releases: frozenset[tuple[str, str]] | set[tuple[str, str]] = frozenset(),
     ) -> None:
@@ -117,7 +117,7 @@ class ContinuityBroker:
             releases=frozenset(releases),
         )
 
-    def commit_effect(self, effect: "Effect", task_id: str = "default") -> tuple[bool, dict]:
+    def commit_effect(self, effect: Effect, task_id: str = "default") -> tuple[bool, dict]:
         permit = self._permits.get((task_id, effect.capability_nonce))
         if permit is None:
             return False, {

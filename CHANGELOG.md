@@ -201,6 +201,13 @@ whose current `pyproject.toml` version is `0.1.1`.
 
 ### Fixed
 
+- **CI lint/type-check gate restored.** `ruff check` and `mypy --strict`
+  violations accumulated in `change_experiments.py`, `model.py`,
+  `ledger.py`, `executor_subprocess.py`, and the comparator baselines —
+  unsorted imports, missing annotations, an over-long f-string, a reused
+  file handle typed as a reader, and unbound loop variables in timing
+  lambdas. All fixed; no behavior change.
+
 - **A declass grant could bypass the integrity (Biba) check, and a
   task-scoped wildcard grant could be reused on another task's effect.**
   `check_flow`'s session-taint branch returned early on a validated declass,

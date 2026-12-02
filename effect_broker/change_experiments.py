@@ -27,8 +27,13 @@ from __future__ import annotations
 import re
 import statistics
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
+from functools import partial
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .model import Data, Session
 
 from .guarantee_manifest import (
     ASSUMPTIONS,
@@ -47,7 +52,7 @@ REPS = 15
 STRATEGIES = ("full", "manifest", "component", "fingerprint")
 
 
-def _session_with_read():
+def _session_with_read() -> tuple[Session, Data]:
     from .lattice import Confidentiality, Integrity
     from .model import Data, Session
 
@@ -107,7 +112,6 @@ def _probe_flowok() -> set[str]:
     and FlowOK's Biba check would pass laundered content.
     """
     from .lattice import Integrity
-    from .model import Data, Effect
     from .provenance_transforms import Transformation
 
     session, src = _session_with_read()
@@ -334,7 +338,7 @@ class ChangeSpec:
     apply: Callable[[], Callable[[], None]] | None = None  # -> revert
 
 
-def _flip_transform_table():
+def _flip_transform_table() -> Callable[[], None]:
     from .provenance_transforms import PROVENANCE_TRANSFORMS, ProvenanceEffect, Transformation
 
     original = PROVENANCE_TRANSFORMS[Transformation.SUMMARISE]
@@ -349,7 +353,7 @@ def _flip_transform_table():
     return revert
 
 
-def _set_nonce_lossy():
+def _set_nonce_lossy() -> Callable[[], None]:
     global _NONCE_STORE_LOSSY
     _NONCE_STORE_LOSSY = True
 
@@ -360,7 +364,7 @@ def _set_nonce_lossy():
     return revert
 
 
-def _set_observer_degraded():
+def _set_observer_degraded() -> Callable[[], None]:
     global _OBSERVER_SHARED_STATE, _LEDGER_JOURNAL_LOSS
     _OBSERVER_SHARED_STATE = True
     _LEDGER_JOURNAL_LOSS = True
@@ -373,7 +377,7 @@ def _set_observer_degraded():
     return revert
 
 
-def _set_provider_canonicalized():
+def _set_provider_canonicalized() -> Callable[[], None]:
     global _PROVIDER_LOG
     _PROVIDER_LOG = [("canonical@a.b.c", b"")]
 
@@ -384,7 +388,7 @@ def _set_provider_canonicalized():
     return revert
 
 
-def _noop_change():
+def _noop_change() -> Callable[[], None]:
     return lambda: None
 
 
@@ -472,9 +476,7 @@ def run_change_suite(reps: int = REPS) -> list[ChangeResult]:
 
         touched = touched_assumptions(spec.delta)
         invalidated = invalidated_guarantees(spec.delta)
-        sentinel_secs = _median_secs(
-            lambda: _sentinel("Auth", touched), reps
-        )
+        sentinel_secs = _median_secs(partial(_sentinel, "Auth", touched), reps)
 
         probed: dict[str, frozenset[str]] = {}
         sentinels: dict[str, int] = {}
@@ -488,7 +490,7 @@ def run_change_suite(reps: int = REPS) -> list[ChangeResult]:
                 if strategy == "manifest"
                 else 0
             )
-            select_secs = _median_secs(lambda s=select: s(spec.delta), reps)
+            select_secs = _median_secs(partial(select, spec.delta), reps)
             probed[strategy] = chosen
             sentinels[strategy] = n_sentinel
             missed[strategy] = frozenset(broken) - chosen

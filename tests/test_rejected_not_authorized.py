@@ -21,12 +21,12 @@ from __future__ import annotations
 from conftest import commit_evidence
 
 from effect_broker.broker import EffectBroker
+from effect_broker.lattice import Confidentiality, Integrity
 from effect_broker.ledger import (
     IndependentEffectLedger,
     LedgerVerdict,
     UnknownLedgerResult,
 )
-from effect_broker.lattice import Confidentiality, Integrity
 from effect_broker.model import (
     Capability,
     Commit,

@@ -21,8 +21,6 @@ from effect_broker.guarantee_manifest import (
     ASSUMPTIONS,
     AXES,
     MANIFEST,
-    guarantees_for_assumptions,
-    touched_assumptions,
 )
 from effect_broker.invalidation import (
     invalidated_guarantees,
