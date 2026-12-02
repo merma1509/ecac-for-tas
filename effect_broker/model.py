@@ -29,9 +29,12 @@ import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Literal, TypedDict
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 from .lattice import Confidentiality, Integrity
+
+if TYPE_CHECKING:
+    from .provenance_transforms import Transformation
 
 
 def compute_content_hash(content: str | bytes) -> str:
@@ -320,7 +323,7 @@ class Session:
     # that is NOT byte-identical to any committed read (slices, concats,
     # decodes, ...). Exact-byte binding cannot express "output O derives from
     # input I"; these entries carry that dependency explicitly.
-    _derived_provenance: dict[str, "DerivedProvenanceEntry"] = field(
+    _derived_provenance: dict[str, DerivedProvenanceEntry] = field(
         default_factory=dict, repr=False
     )
     _derived_counter: int = field(default=0, repr=False)
@@ -562,11 +565,11 @@ class Session:
 
     def register_derived_provenance(
         self,
-        transform: "Transformation | str",
-        inputs: "list[Data]",
+        transform: Transformation | str,
+        inputs: list[Data],
         content: str | bytes = "",
         name: str = "derived",
-        capability: "Capability | None" = None,
+        capability: Capability | None = None,
     ) -> str:
         """Register a broker-mediated transformation; return its provenance_id.
 
@@ -596,8 +599,8 @@ class Session:
         from .provenance_transforms import (
             ProvenanceEffect,
             Transformation,
-            provenance_effect,
             propagated_labels,
+            provenance_effect,
         )
 
         t = (
@@ -627,7 +630,9 @@ class Session:
             conf = Confidentiality(max(c for c, _ in parent_labels))
             integ = Integrity.UNTRUSTED
         else:
-            c, i = propagated_labels(t, parent_labels)
+            labels = propagated_labels(t, parent_labels)
+            assert labels is not None  # non-BROKEN transforms always propagate
+            c, i = labels
             conf, integ = Confidentiality(c), Integrity(i)
         self._derived_counter += 1
         prov_id = f"derived:{self.session_id}:{self._derived_counter}"

@@ -1556,8 +1556,8 @@ class ExecutorServer:
                             "path": path,
                         }
 
-                with open(path, "wb") as f:
-                    f.write(content_bytes)
+                with open(path, "wb") as out_f:
+                    out_f.write(content_bytes)
                 # Derive confidentiality of the written file from real mode bits
                 # A newly written file may have umask-applied permissions;
                 # if it is owner-only (0o600), it is CONFIDENTIAL
