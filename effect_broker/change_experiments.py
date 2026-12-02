@@ -1,30 +1,50 @@
-"""Empirical change-suite: selective vs full re-verification, measured.
+"""Guarantee re-verification experiment: measured cost of finding what a
+change broke.
 
 For each change in CHANGE_SUITE the harness:
   1. applies the change (apply() -> revert()),
-  2. runs every guarantee probe to get ground truth — which guarantees are
-     ACTUALLY broken in the changed world,
-  3. checks completeness: broken ⊆ invalidated_guarantees(delta) — a
-     violation invisible to the manifest means a missed assumption,
-  4. prices three strategies: full re-verification runs all probes;
-     selective runs probes only for invalidated guarantees plus a cheap
-     sentinel check for the rest; naive_select is the conventional
-     fingerprint matcher — cheap, but it can skip a broken guarantee.
+  2. runs every guarantee probe for ground truth — which guarantees are
+     actually broken in the changed world,
+  3. checks completeness: broken ⊆ invalidated — a violation the manifest
+     does not predict means a missed assumption,
+  4. prices four re-verification strategies against each other.
 
-Probes return the set of guarantees observed BROKEN (empty = holds). They
-are real checks against the kernel, not assertions about the manifest.
+Strategies (STRATEGIES):
+  full        re-run every probe — the conservative baseline
+  manifest    probe invalidated guarantees, sentinel-check the rest
+  component   conventional coarse map: a changed axis re-verifies every
+              guarantee with an assumption on that axis
+  fingerprint conventional token matcher: probe guarantees whose name
+              shares a token with the change description
+
+Each probe is timed (median of REPS runs) so costs are wall-clock seconds,
+not abstract units. A probe returns the set of guarantees it observes
+BROKEN; an empty set means the guarantee still holds.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+import statistics
+import time
+from dataclasses import dataclass
 from typing import Callable
 
-from .guarantee_manifest import MANIFEST
+from .guarantee_manifest import (
+    ASSUMPTIONS,
+    MANIFEST,
+    guarantees_for_assumptions,
+    touched_assumptions,
+)
 from .invalidation import invalidated_guarantees
 
+#: Probe-count units, kept alongside wall-clock for readability.
 PROBE_COST = 1.0
 SENTINEL_COST = 0.2
+
+REPS = 15
+
+STRATEGIES = ("full", "manifest", "component", "fingerprint")
 
 
 def _session_with_read():
@@ -248,7 +268,6 @@ def _probe_falsifiability() -> set[str]:
     return broken
 
 
-
 GUARANTEE_PROBES: dict[str, Callable[[], set[str]]] = {
     "Auth": _probe_auth,
     "FlowOK": _probe_flowok,
@@ -258,24 +277,54 @@ GUARANTEE_PROBES: dict[str, Callable[[], set[str]]] = {
 }
 
 
+# --- selection strategies -------------------------------------------------
+
+
+def manifest_select(delta: frozenset[str]) -> frozenset[str]:
+    """ECAC: probe the guarantees the manifest says the change invalidates."""
+    return invalidated_guarantees(delta)
+
+
+def component_select(delta: frozenset[str]) -> frozenset[str]:
+    """Conventional coarse map: a changed axis re-verifies every guarantee
+    with an assumption on that axis — no per-assumption granularity."""
+    axes = {ASSUMPTIONS[a].axis for a in touched_assumptions(delta)}
+    affected = frozenset(n for n, a in ASSUMPTIONS.items() if a.axis in axes)
+    return guarantees_for_assumptions(affected)
+
+
 def _tokens(name: str) -> set[str]:
     """Lowercase subtokens of a CamelCase or dotted name (len > 2)."""
-    import re
-
     spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)
     return {
         t for t in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if len(t) > 2
     }
 
 
-def naive_select(delta: frozenset[str]) -> frozenset[str]:
-    """Conventional fingerprint matcher: re-verify guarantees sharing a
-    token with the change description. No assumption manifest — this is
-    the strong-but-imprecise baseline a retest-selection tool would use."""
+def fingerprint_select(delta: frozenset[str]) -> frozenset[str]:
+    """Conventional token matcher: probe guarantees sharing a token with
+    the change description. Cheap, but it can skip a broken guarantee."""
     dtokens: set[str] = set()
     for d in delta:
         dtokens |= _tokens(d)
     return frozenset(g for g in GUARANTEE_PROBES if _tokens(g) & dtokens)
+
+
+SELECTORS: dict[str, Callable[[frozenset[str]], frozenset[str]]] = {
+    "full": lambda _delta: frozenset(GUARANTEE_PROBES),
+    "manifest": manifest_select,
+    "component": component_select,
+    "fingerprint": fingerprint_select,
+}
+
+
+def _sentinel(guarantee: str, touched: frozenset[str]) -> bool:
+    """Cheap spot-check for an untouched guarantee: confirm the change
+    really does not intersect its assumption set."""
+    return not (MANIFEST[guarantee].assumptions & touched)
+
+
+# --- changes ---------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -340,11 +389,7 @@ def _noop_change():
 
 
 CHANGE_SUITE: tuple[ChangeSpec, ...] = (
-    ChangeSpec(
-        "control:no-change",
-        frozenset(),
-        _noop_change,
-    ),
+    ChangeSpec("control:no-change", frozenset(), _noop_change),
     ChangeSpec(
         "tool:transform-table-flip",
         frozenset({"flow.transform_table"}),
@@ -365,7 +410,27 @@ CHANGE_SUITE: tuple[ChangeSpec, ...] = (
         frozenset({"falsify.sink_semantics"}),
         _set_provider_canonicalized,
     ),
+    # Changes on axes the probe suite does not break: invalidation is a
+    # may-analysis, so these still exercise selection cost and completeness.
+    ChangeSpec(
+        "policy:issuance-check-relaxed",
+        frozenset({"capability.issuance"}),
+        _noop_change,
+    ),
+    ChangeSpec(
+        "policy:label-exceptions-widened",
+        frozenset({"flow.label_exceptions"}),
+        _noop_change,
+    ),
+    ChangeSpec(
+        "runtime:ipc-key-mismanagement",
+        frozenset({"falsify.ipc_signing"}),
+        _noop_change,
+    ),
 )
+
+
+# --- runner ----------------------------------------------------------------
 
 
 @dataclass
@@ -375,28 +440,65 @@ class ChangeResult:
     invalidated: frozenset[str]
     broken_actual: frozenset[str]
     complete: bool  # broken_actual ⊆ invalidated
-    cost_full: float
-    cost_selective: float
-    cost_naive: float  # fingerprint-matcher baseline: selected probes only
-    missed_naive: frozenset[str]  # broken guarantees naive selection skips
+    probed: dict[str, frozenset[str]]    # strategy -> guarantees fully probed
+    sentinels: dict[str, int]            # strategy -> untouched guarantees sentinel-checked
+    missed: dict[str, frozenset[str]]    # strategy -> broken guarantees it skips
+    units: dict[str, float]              # strategy -> probe-count cost
+    secs: dict[str, float]               # strategy -> wall-clock seconds
 
 
-def run_change_suite() -> list[ChangeResult]:
+def _median_secs(fn: Callable[[], object], reps: int) -> float:
+    fn()  # warmup
+    samples = []
+    for _ in range(reps):
+        t0 = time.perf_counter()
+        fn()
+        samples.append(time.perf_counter() - t0)
+    return statistics.median(samples)
+
+
+def run_change_suite(reps: int = REPS) -> list[ChangeResult]:
     results: list[ChangeResult] = []
     for spec in CHANGE_SUITE:
         revert = spec.apply() if spec.apply else (lambda: None)
         try:
             broken: set[str] = set()
+            probe_secs: dict[str, float] = {}
             for guarantee, probe in GUARANTEE_PROBES.items():
                 broken |= probe()
+                probe_secs[guarantee] = _median_secs(probe, reps)
         finally:
             revert()
 
+        touched = touched_assumptions(spec.delta)
         invalidated = invalidated_guarantees(spec.delta)
-        n_probes = len(GUARANTEE_PROBES)
-        n_invalidated_probed = len(set(GUARANTEE_PROBES) & set(invalidated))
-        n_untouched = n_probes - n_invalidated_probed
-        naive = naive_select(spec.delta)
+        sentinel_secs = _median_secs(
+            lambda: _sentinel("Auth", touched), reps
+        )
+
+        probed: dict[str, frozenset[str]] = {}
+        sentinels: dict[str, int] = {}
+        missed: dict[str, frozenset[str]] = {}
+        units: dict[str, float] = {}
+        secs: dict[str, float] = {}
+        for strategy, select in SELECTORS.items():
+            chosen = select(spec.delta) & frozenset(GUARANTEE_PROBES)
+            n_sentinel = (
+                len(GUARANTEE_PROBES) - len(chosen)
+                if strategy == "manifest"
+                else 0
+            )
+            select_secs = _median_secs(lambda s=select: s(spec.delta), reps)
+            probed[strategy] = chosen
+            sentinels[strategy] = n_sentinel
+            missed[strategy] = frozenset(broken) - chosen
+            units[strategy] = len(chosen) * PROBE_COST + n_sentinel * SENTINEL_COST
+            secs[strategy] = (
+                select_secs
+                + sum(probe_secs[g] for g in chosen)
+                + n_sentinel * sentinel_secs
+            )
+
         results.append(
             ChangeResult(
                 name=spec.name,
@@ -404,13 +506,24 @@ def run_change_suite() -> list[ChangeResult]:
                 invalidated=invalidated,
                 broken_actual=frozenset(broken),
                 complete=frozenset(broken) <= invalidated,
-                cost_full=n_probes * PROBE_COST,
-                cost_selective=(
-                    n_invalidated_probed * PROBE_COST
-                    + n_untouched * SENTINEL_COST
-                ),
-                cost_naive=len(naive) * PROBE_COST,
-                missed_naive=frozenset(broken) - naive,
+                probed=probed,
+                sentinels=sentinels,
+                missed=missed,
+                units=units,
+                secs=secs,
             )
         )
     return results
+
+
+def format_table(results: list[ChangeResult] | None = None) -> str:
+    """Markdown cost table for the writeup: seconds per strategy per change."""
+    rows = results if results is not None else run_change_suite()
+    header = "| change | broken | " + " | ".join(STRATEGIES) + " |"
+    sep = "|" + "---|" * (len(STRATEGIES) + 2)
+    lines = [header, sep]
+    for r in rows:
+        cells = [r.name, ",".join(sorted(r.broken_actual)) or "—"]
+        cells += [f"{r.secs[s] * 1000:.2f}ms" for s in STRATEGIES]
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
