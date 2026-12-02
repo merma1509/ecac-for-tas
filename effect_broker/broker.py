@@ -1540,6 +1540,34 @@ class EffectBroker:
             task.session.used.discard(effect.capability_nonce)  # type: ignore[union-attr]
 
     # ---- commit gate (the ONLY way external state changes) ----
+    def guarantee_report(self, evidence: Evidence) -> dict[str, dict[str, object]]:
+        """Annotate a commit's Evidence with the assumptions each predicate used.
+
+        Read-only: maps every predicate verdict in `evidence["predicates"]`
+        to the guarantee it belongs to and the named assumptions that
+        guarantee rests on (see guarantee_manifest.MANIFEST). This is what a
+        change-impact analysis consumes: after a tool/runtime/provider/
+        observer change, invalidation.reverify_plan says which guarantees
+        need re-verification, and this report says which evidence strings a
+        re-run must reproduce.
+        """
+        from .guarantee_manifest import ASSUMPTIONS, MANIFEST
+
+        predicates = evidence.get("predicates", {})
+        report: dict[str, dict[str, object]] = {}
+        for pred, verdict in predicates.items():
+            guarantee = MANIFEST.get(pred)
+            if guarantee is None:
+                continue
+            report[pred] = {
+                "verdict": verdict,
+                "assumptions": sorted(guarantee.assumptions),
+                "axes": sorted(
+                    {ASSUMPTIONS[a].axis for a in guarantee.assumptions if a in ASSUMPTIONS}
+                ),
+            }
+        return report
+
     def commit(
         self,
         commit: Commit,
