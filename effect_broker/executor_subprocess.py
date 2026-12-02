@@ -1363,6 +1363,23 @@ class ExecutorServer:
                     "nonce": nonce,
                 }
 
+        # Target uniqueness (opt-in strict policy): a second distinct nonce
+        # must not mutate an (etype, target) this session already committed.
+        # Checked here as well as in A's gate because A's view syncs only
+        # after each commit returns — concurrent commits could otherwise
+        # both pass the gate before either pair is recorded.
+        if payload.get("enforce_target_uniqueness"):
+            pair = [effect.get("etype"), effect.get("target")]
+            if pair in session.get("committed_targets", []):
+                return {
+                    "ok": True,
+                    "status": "blocked",
+                    "blocker": "Fresh",
+                    "reason": f"target-replay(etype={pair[0]},target={pair[1]})",
+                    "task_id": task_id,
+                    "nonce": nonce,
+                }
+
         # ─────────────────────────────────────────────────────────────────
         # PHASE 2: Content hash verification (CRITICAL: closes gate↔execute gap)
         # ─────────────────────────────────────────────────────────────────
@@ -1410,6 +1427,15 @@ class ExecutorServer:
                     session["used"] = list(snapshot.get("used", []))
                 session["used"] = list(session.get("used", [])) + [nonce]
 
+            # Record the committed (etype, target) pair for target
+            # uniqueness, mirroring broker._apply_effect's bookkeeping.
+            committed = session.setdefault(
+                "committed_targets", [list(p) for p in snapshot.get("committed_targets", [])]
+            )
+            pair = [effect.get("etype"), effect.get("target")]
+            if pair not in committed:
+                committed.append(pair)
+
             # Build session update for A (B→A sync): carry the
             # per-resource taint records so A can do narrow declassification.
             session_update_applied = {
@@ -1417,6 +1443,7 @@ class ExecutorServer:
                 "logical_time": session.get("logical_time", snapshot.get("logical_time", 0.0)),
                 "tainted": bool(session.get("_tainted_resources")),
                 "tainted_resources": session.get("_tainted_resources", {}),
+                "committed_targets": session.get("committed_targets", []),
                 "_taint_reason": session.get("_taint_reason", ""),
                 "content_binding_verified": True,  # Audit trail
             }

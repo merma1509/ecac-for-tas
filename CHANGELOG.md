@@ -190,6 +190,15 @@ whose current `pyproject.toml` version is `0.1.1`.
   and `create_real_email_shim` defaults its endpoint from the same
   environment so both modes agree.
 
+- **Target-uniqueness policy now holds across the executor IPC boundary.**
+  `enforce_target_uniqueness` previously populated `Session.committed_targets`
+  only in `_apply_effect` — which never runs in the broker process under
+  multi-process mode, so the strict policy was silently inert in production
+  mode. The committed `(etype, target)` pairs now travel in the session
+  snapshot (A→B) and `session_update` (B→A), the subprocess's atomic commit
+  re-checks them in Phase 1 and records them in Phase 3, and
+  `dict_to_session`/`session_state_to_dict` round-trip the field.
+
 ### Fixed
 
 - **A declass grant could bypass the integrity (Biba) check, and a

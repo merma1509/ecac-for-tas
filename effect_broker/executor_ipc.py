@@ -454,6 +454,10 @@ def session_state_to_dict(session: Any) -> dict[str, Any]:
         "revoked": list(session.revoked),
         "tainted": session.tainted,  # legacy flat bool (derived; kept for backcompat)
         "tainted_resources": tainted_resources,  # per-resource taint
+        "committed_targets": [
+            [etype, target]
+            for etype, target in getattr(session, "committed_targets", set())
+        ],
         "live": session.live,
     }
 
@@ -467,6 +471,9 @@ def dict_to_session(d: dict[str, Any]) -> Any:
     session.logical_time = d.get("logical_time", 0.0)
     session.used = set(d.get("used", []))
     session.revoked = set(d.get("revoked", []))
+    session.committed_targets = {
+        (str(pair[0]), str(pair[1])) for pair in d.get("committed_targets", [])
+    }
     session.live = d.get("live", True)
     # restore per-resource taint WITH the cleared_by
     # marker. Restoring via taint_for_send() alone would re-activate every
@@ -529,6 +536,7 @@ class ProcessExecutorClient:
         session_snapshot: dict[str, Any],
         reserve_nonce: bool = True,
         approved_content_hash: str | None = None,
+        enforce_target_uniqueness: bool = False,
     ) -> dict[str, Any]:
         """Atomic commit: Fresh check + content_hash verify + apply in subprocess.
 
@@ -565,6 +573,7 @@ class ProcessExecutorClient:
                     "session_snapshot": session_snapshot,
                     "reserve_nonce": reserve_nonce,
                     "approved_content_hash": approved_content_hash,
+                    "enforce_target_uniqueness": enforce_target_uniqueness,
                 },
             )
         if not resp.get("ok"):

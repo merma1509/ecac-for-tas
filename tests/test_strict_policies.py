@@ -14,6 +14,10 @@ Covers three independently-enabled hardenings:
 
 from __future__ import annotations
 
+import os
+import uuid
+from pathlib import Path
+
 import pytest
 
 from effect_broker.lattice import Confidentiality, Integrity
@@ -141,6 +145,83 @@ class TestTargetUniqueness:
 
         assert broker.commit(Commit(_effect("write", "file:///reports/a.txt", n1), task))[0]
         assert broker.commit(Commit(_effect("write", "file:///reports/a.txt", n2), task))[0]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="executor subprocess needs unix sockets")
+class TestTargetUniquenessSubprocess:
+    """The strict policy must hold in multi-process mode too: the subprocess
+    owns the mutation, so committed_targets travels A→B in the session
+    snapshot and B→A in session_update."""
+
+    @pytest.fixture()
+    def client(self):
+        from effect_broker.executor_ipc import ProcessExecutorClient
+        from effect_broker.executor_subprocess import ExecutorProcessHandle
+
+        uid = uuid.uuid4().hex[:8]
+        sock = Path(f"/tmp/ecac-tu-{uid}.sock")
+        store_sock = Path(f"/tmp/ecac-stu-{uid}.sock")
+        handle = ExecutorProcessHandle(sock, store_sock)
+        handle.start()
+        try:
+            yield ProcessExecutorClient(sock)
+        finally:
+            handle.stop()
+
+    @staticmethod
+    def _send_dict(nonce: str, target: str = "user@internal.corp.com") -> dict:
+        from effect_broker.executor_ipc import effect_to_dict
+
+        return effect_to_dict(
+            Effect(
+                etype="send",
+                target=target,
+                metadata={"subject": "Hi", "body": f"body-{nonce}"},
+                provenance=(),
+                capability_nonce=nonce,
+                delegation_chain=(),
+            )
+        )
+
+    def test_second_nonce_same_target_blocked_in_subprocess(self, client) -> None:
+        session = {"used": [], "revoked": [], "logical_time": 0.0, "committed_targets": []}
+        r1 = client.apply_commit(
+            self._send_dict("n1"), "t", session, True, None,
+            enforce_target_uniqueness=True,
+        )
+        assert r1["status"] == "ok"
+        # Mirror the broker's B→A sync so the next snapshot carries the pair.
+        session["committed_targets"] = r1["session_update"]["committed_targets"]
+
+        r2 = client.apply_commit(
+            self._send_dict("n2"), "t", session, True, None,
+            enforce_target_uniqueness=True,
+        )
+        assert r2["status"] == "blocked"
+        assert r2["blocker"] == "Fresh"
+        assert "target-replay" in r2["reason"]
+
+    def test_different_target_commits_in_subprocess(self, client) -> None:
+        session = {"used": [], "revoked": [], "logical_time": 0.0, "committed_targets": []}
+        r1 = client.apply_commit(
+            self._send_dict("n1", "a@internal.corp.com"), "t", session, True, None,
+            enforce_target_uniqueness=True,
+        )
+        assert r1["status"] == "ok"
+        session["committed_targets"] = r1["session_update"]["committed_targets"]
+        r2 = client.apply_commit(
+            self._send_dict("n2", "b@internal.corp.com"), "t", session, True, None,
+            enforce_target_uniqueness=True,
+        )
+        assert r2["status"] == "ok"
+
+    def test_flag_off_allows_repeat_target_in_subprocess(self, client) -> None:
+        session = {"used": [], "revoked": [], "logical_time": 0.0, "committed_targets": []}
+        r1 = client.apply_commit(self._send_dict("n1"), "t", session, True, None)
+        assert r1["status"] == "ok"
+        session["committed_targets"] = r1["session_update"]["committed_targets"]
+        r2 = client.apply_commit(self._send_dict("n2"), "t", session, True, None)
+        assert r2["status"] == "ok"
 
 
 class TestIdentityTransformVerification:

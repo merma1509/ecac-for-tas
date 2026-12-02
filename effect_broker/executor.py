@@ -576,6 +576,7 @@ class SubprocessExecutor:
                 session_snapshot=session_snapshot,
                 reserve_nonce=True,
                 approved_content_hash=approved_content_hash,
+                enforce_target_uniqueness=self.broker._enforce_target_uniqueness,
             )
 
             if resp.get("status") == "ok":
@@ -654,6 +655,14 @@ class SubprocessExecutor:
         # Sync logical time
         if "logical_time" in update:
             task.session.logical_time = update["logical_time"]
+
+        # Sync committed (etype, target) pairs so Fresh's target-uniqueness
+        # check sees subprocess commits. Union, not replace: the broker's set
+        # is authoritative for anything the subprocess snapshot predates.
+        if "committed_targets" in update and task.session is not None:
+            task.session.committed_targets |= {
+                (str(pair[0]), str(pair[1])) for pair in update["committed_targets"]
+            }
 
         # Sync taint state (critical for FlowOK in subsequent commits).
         # Per-resource taint, mirrored from the subprocess (B). We
