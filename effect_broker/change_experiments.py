@@ -6,9 +6,10 @@ For each change in CHANGE_SUITE the harness:
      ACTUALLY broken in the changed world,
   3. checks completeness: broken ⊆ invalidated_guarantees(delta) — a
      violation invisible to the manifest means a missed assumption,
-  4. prices the two strategies: full re-verification runs all probes;
+  4. prices three strategies: full re-verification runs all probes;
      selective runs probes only for invalidated guarantees plus a cheap
-     sentinel check for the rest.
+     sentinel check for the rest; naive_select is the conventional
+     fingerprint matcher — cheap, but it can skip a broken guarantee.
 
 Probes return the set of guarantees observed BROKEN (empty = holds). They
 are real checks against the kernel, not assertions about the manifest.
@@ -257,6 +258,26 @@ GUARANTEE_PROBES: dict[str, Callable[[], set[str]]] = {
 }
 
 
+def _tokens(name: str) -> set[str]:
+    """Lowercase subtokens of a CamelCase or dotted name (len > 2)."""
+    import re
+
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)
+    return {
+        t for t in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if len(t) > 2
+    }
+
+
+def naive_select(delta: frozenset[str]) -> frozenset[str]:
+    """Conventional fingerprint matcher: re-verify guarantees sharing a
+    token with the change description. No assumption manifest — this is
+    the strong-but-imprecise baseline a retest-selection tool would use."""
+    dtokens: set[str] = set()
+    for d in delta:
+        dtokens |= _tokens(d)
+    return frozenset(g for g in GUARANTEE_PROBES if _tokens(g) & dtokens)
+
+
 @dataclass(frozen=True)
 class ChangeSpec:
     name: str
@@ -356,6 +377,8 @@ class ChangeResult:
     complete: bool  # broken_actual ⊆ invalidated
     cost_full: float
     cost_selective: float
+    cost_naive: float  # fingerprint-matcher baseline: selected probes only
+    missed_naive: frozenset[str]  # broken guarantees naive selection skips
 
 
 def run_change_suite() -> list[ChangeResult]:
@@ -373,6 +396,7 @@ def run_change_suite() -> list[ChangeResult]:
         n_probes = len(GUARANTEE_PROBES)
         n_invalidated_probed = len(set(GUARANTEE_PROBES) & set(invalidated))
         n_untouched = n_probes - n_invalidated_probed
+        naive = naive_select(spec.delta)
         results.append(
             ChangeResult(
                 name=spec.name,
@@ -385,6 +409,8 @@ def run_change_suite() -> list[ChangeResult]:
                     n_invalidated_probed * PROBE_COST
                     + n_untouched * SENTINEL_COST
                 ),
+                cost_naive=len(naive) * PROBE_COST,
+                missed_naive=frozenset(broken) - naive,
             )
         )
     return results

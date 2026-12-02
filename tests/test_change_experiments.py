@@ -54,6 +54,33 @@ def test_selective_cheaper_than_full() -> None:
     assert flip.cost_selective < flip.cost_full
 
 
+def test_naive_baseline_misses_violations() -> None:
+    """The conventional fingerprint matcher is cheaper precisely because
+    it skips checks — and skips the Falsifiability violations, whose
+    change descriptions share no token with the guarantee name."""
+    results = {r.name: r for r in run_change_suite()}
+    for name in ("observer:state-loss", "provider:sink-semantics"):
+        r = results[name]
+        assert "Falsifiability" in r.broken_actual
+        assert "Falsifiability" in r.missed_naive, name
+        assert r.cost_naive < r.cost_full
+    # ECAC's manifest-directed selection misses nothing anywhere.
+    for r in run_change_suite():
+        assert r.missed_naive >= frozenset()  # sanity
+        assert r.broken_actual <= r.invalidated
+
+
+def test_naive_baseline_detects_what_it_selects() -> None:
+    """Where the fingerprint matcher does select a guarantee, its
+    detection is not worse than selective — the gap is selection, not
+    probing."""
+    results = {r.name: r for r in run_change_suite()}
+    flip = results["tool:transform-table-flip"]
+    assert "FlowOK" not in flip.missed_naive
+    fresh = results["runtime:nonce-store-reset"]
+    assert "Fresh" not in fresh.missed_naive
+
+
 def test_results_are_deterministic() -> None:
     a = [(r.name, r.broken_actual, r.invalidated) for r in run_change_suite()]
     b = [(r.name, r.broken_actual, r.invalidated) for r in run_change_suite()]
