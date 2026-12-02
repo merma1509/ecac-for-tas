@@ -760,6 +760,11 @@ class ProcessExecutorClient:
         *,
         effect: dict[str, Any] | None = None,
         approved_request_hash: str | None = None,
+        smtp_host: str | None = None,
+        smtp_port: int | None = None,
+        use_tls: bool | None = None,
+        smtp_user: str | None = None,
+        smtp_password: str | None = None,
     ) -> dict[str, Any]:
         """Send a real email via SMTP in the executor subprocess.
 
@@ -767,6 +772,10 @@ class ProcessExecutorClient:
         when present, the subprocess re-verifies the full canonical request at
         the mutation point and sends to the VERIFIED envelope, not the raw
         payload fields.
+
+        The smtp_* parameters carry the shim's configured endpoint. Without
+        them the subprocess falls back to its ECAC_SMTP_* environment — which
+        is how a shim aimed at one MTA could silently deliver through another.
 
         Returns: {"ok": bool, "delivered": list[str], "error": str | None}
         """
@@ -780,6 +789,15 @@ class ProcessExecutorClient:
             payload["effect"] = effect
         if approved_request_hash is not None:
             payload["approved_request_hash"] = approved_request_hash
+        for key, value in (
+            ("smtp_host", smtp_host),
+            ("smtp_port", smtp_port),
+            ("use_tls", use_tls),
+            ("smtp_user", smtp_user),
+            ("smtp_password", smtp_password),
+        ):
+            if value is not None:
+                payload[key] = value
         with self._lock:
             resp = send_and_receive(
                 self._path,
@@ -791,12 +809,23 @@ class ProcessExecutorClient:
         resp.pop("ok", None)
         return resp
 
-    def real_smtp_probe(self, sender: str, recipients: list[str]) -> dict[str, Any]:
+    def real_smtp_probe(
+        self,
+        sender: str,
+        recipients: list[str],
+        *,
+        smtp_host: str | None = None,
+        smtp_port: int | None = None,
+        use_tls: bool | None = None,
+        smtp_user: str | None = None,
+        smtp_password: str | None = None,
+    ) -> dict[str, Any]:
         """Probe SMTP server for BCC detection in executor subprocess.
 
         Sends RSET-only probe (RCPT TO for each recipient), returns the set
         of actually-accepted recipients. The transaction is aborted (RSET)
-        so no message is queued.
+        so no message is queued. The smtp_* parameters carry the shim's
+        configured endpoint, same as real_smtp_send.
 
         Returns: {
             "ok": bool,
@@ -806,11 +835,25 @@ class ProcessExecutorClient:
             "error": str | None
         }
         """
+        payload: dict[str, Any] = {
+            "op": "real_smtp_probe",
+            "sender": sender,
+            "recipients": recipients,
+        }
+        for key, value in (
+            ("smtp_host", smtp_host),
+            ("smtp_port", smtp_port),
+            ("use_tls", use_tls),
+            ("smtp_user", smtp_user),
+            ("smtp_password", smtp_password),
+        ):
+            if value is not None:
+                payload[key] = value
         with self._lock:
             resp = send_and_receive(
                 self._path,
                 ExecutorRequest.APPLY_EFFECT,
-                {"op": "real_smtp_probe", "sender": sender, "recipients": recipients},
+                payload,
             )
         if not resp.get("ok"):
             raise RuntimeError(f"Real SMTP probe error: {resp.get('error')}")

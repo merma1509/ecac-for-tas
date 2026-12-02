@@ -180,6 +180,16 @@ whose current `pyproject.toml` version is `0.1.1`.
   `DerivedProvenanceEntry.application_verified` distinguishes verified from
   attested entries. Undeclared inputs remain the documented gap.
 
+- **Multi-process SMTP now uses the shim's configured endpoint.** The
+  executor subprocess hardcoded `ECAC_SMTP_HOST`/`ECAC_SMTP_PORT` and ignored
+  the shim's `smtp_host`/`smtp_port`/`use_tls`/credentials, so a shim aimed
+  at one MTA could silently deliver through another — and a shim configured
+  for an unreachable port still "sent" via the env endpoint. The endpoint
+  now travels in the `real_smtp_send`/`real_smtp_probe` IPC payload (env
+  remains the fallback for callers that pass none, matching the IMAP path),
+  and `create_real_email_shim` defaults its endpoint from the same
+  environment so both modes agree.
+
 ### Fixed
 
 - **A declass grant could bypass the integrity (Biba) check, and a

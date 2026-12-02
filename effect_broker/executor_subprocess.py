@@ -1454,6 +1454,25 @@ class ExecutorServer:
         SMTP_HOST = os.environ.get("ECAC_SMTP_HOST", "localhost")
         SMTP_PORT = int(os.environ.get("ECAC_SMTP_PORT", "1025"))
 
+        def _smtp_connect() -> smtplib.SMTP:
+            """Connect to the endpoint the shim configured, not the env default.
+
+            The payload carries the broker-side shim's smtp_host/port/tls/
+            credentials; when absent (older callers) fall back to the
+            ECAC_SMTP_* environment so existing deployments keep working.
+            """
+            host = payload.get("smtp_host") or SMTP_HOST
+            port = int(payload.get("smtp_port") or SMTP_PORT)
+            if payload.get("use_tls"):
+                server: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=10)
+            else:
+                server = smtplib.SMTP(host, port, timeout=10)
+            user = payload.get("smtp_user")
+            password = payload.get("smtp_password")
+            if user and password:
+                server.login(user, password)
+            return server
+
         try:
             if op == "real_read":
                 path = payload["path"]
@@ -1638,7 +1657,7 @@ class ExecutorServer:
                 # RSET probe: check each recipient first
                 actual_recipients: list[str] = []
                 bcc_detected = []
-                smtp = smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10)
+                smtp = _smtp_connect()
                 try:
                     smtp.ehlo()
                     smtp.mail(sender)
@@ -1656,7 +1675,7 @@ class ExecutorServer:
                 # Real send. sendmail() discards the DATA reply, so drive the
                 # transaction explicitly: the code is the transport's answer and
                 # it is what the broker records as evidence.
-                smtp = smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10)
+                smtp = _smtp_connect()
                 try:
                     smtp.ehlo()
                     smtp.mail(sender)
@@ -1701,7 +1720,7 @@ class ExecutorServer:
                 recipients = payload["recipients"]
                 actual_accepted: list[str] = []
                 rejected: list[str] = []
-                smtp = smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10)
+                smtp = _smtp_connect()
                 try:
                     smtp.ehlo()
                     smtp.mail(sender)

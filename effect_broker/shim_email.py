@@ -281,6 +281,11 @@ class RealEmailShim:
                     sender,
                     list(recipients),
                     raw_message.decode("utf-8", errors="replace"),
+                    smtp_host=self.smtp_host,
+                    smtp_port=self.smtp_port,
+                    use_tls=self.use_tls,
+                    smtp_user=self.smtp_user,
+                    smtp_password=self.smtp_password,
                     **binding_kwargs,
                 )
                 if result.get("status") == "blocked":
@@ -436,7 +441,15 @@ class RealEmailShim:
         # IPC mode: RSET probe happens in the isolated subprocess
         if self.ipc_client is not None:
             try:
-                result = self.ipc_client.real_smtp_probe(sender, list(recipients))
+                result = self.ipc_client.real_smtp_probe(
+                    sender,
+                    list(recipients),
+                    smtp_host=self.smtp_host,
+                    smtp_port=self.smtp_port,
+                    use_tls=self.use_tls,
+                    smtp_user=self.smtp_user,
+                    smtp_password=self.smtp_password,
+                )
                 declared_fro = frozenset(result.get("declared", list(recipients)))
                 actual_fro = frozenset(result.get("actual_accepted", []))
                 bcc_fro = frozenset(result.get("bcc_detected", []))

@@ -2134,8 +2134,8 @@ class EffectBroker:
         self,
         task_id: str = "default",
         tool_name: str = "untrusted-tool",
-        smtp_host: str = "localhost",
-        smtp_port: int = 25,
+        smtp_host: str | None = None,
+        smtp_port: int | None = None,
         imap_host: str = "localhost",
         imap_port: int = 993,
     ) -> RealEmailShim:
@@ -2147,6 +2147,11 @@ class EffectBroker:
 
         In same-process mode, ipc_client is None and the shim uses direct
         smtplib/imaplib calls (legacy behavior).
+
+        smtp_host/smtp_port default to the ECAC_SMTP_HOST/ECAC_SMTP_PORT
+        environment (then localhost:25), matching the endpoint the executor
+        subprocess would have used — the shim's configured endpoint is what
+        actually carries the mail in both modes.
         """
         from .shim_email import RealEmailShim
 
@@ -2154,8 +2159,12 @@ class EffectBroker:
             broker=self,
             task_id=task_id,
             tool_name=tool_name,
-            smtp_host=smtp_host,
-            smtp_port=smtp_port,
+            smtp_host=smtp_host or os.environ.get("ECAC_SMTP_HOST", "localhost"),
+            smtp_port=(
+                smtp_port
+                if smtp_port is not None
+                else int(os.environ.get("ECAC_SMTP_PORT", "25"))
+            ),
             imap_host=imap_host,
             imap_port=imap_port,
         )
