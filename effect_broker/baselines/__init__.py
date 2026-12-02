@@ -145,31 +145,43 @@ COMPARATOR_MECHANISMS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "OS_Sandbox": (OS_SANDBOX_MECHANISMS, OS_SANDBOX_OMITS),
     "AIDGuard": (
         (
-            "verbatim approval: canonical request hash (etype+target+all "
-            "metadata+provenance labels) bound at approval time",
-            "one effect per approval (P2 replay bound), expiry enforced",
+            "H2 issuance: signed manifest binds the exact canonical request "
+            "(etype+target+all metadata+provenance+delegation chain) plus "
+            "one quota reservation",
+            "D2 commit binding: immutable request digest + provider-state "
+            "precondition revalidated at dispatch",
+            "P2: one reservation yields at most one provider-atomic effect; "
+            "expiry enforced",
         ),
         (
-            "IFC / provenance-label enforcement (approved text carrying "
-            "confidential-composed content is allowed — T1)",
-            "session taint / declass attribution",
-            "NoAmp authority monotonicity across effects",
+            "IFC / provenance-label semantics: approved text carrying "
+            "confidential-composed content is allowed — the protocol binds "
+            "bytes, not data-flow labels (T1)",
+            "reservation lineage across ambiguous delivery, certified-"
+            "no-effect recovery, delivery fences, successor transfer "
+            "(paper scope; P2 itself is exercised via the pre-spent "
+            "tool_write reservation on T4)",
             "ledger / out-of-band observer",
         ),
     ),
     "Continuity": (
         (
-            "admission-time field-level IFC: declared conf/integ labels vs "
-            "boundary, per-datum",
-            "admitted-nonce expiry",
+            "root grant + canonical action digest bound per (task, nonce) "
+            "(C5): any mutated field fails the finality check",
+            "fresh finality: expiry, single-use idempotency, task binding",
+            "authority non-amplification: effect scope inside the grant",
+            "typed releases: untrusted-sourced fields need a release bound "
+            "to the exact value digest",
         ),
         (
-            "replay prevention: admitted capabilities are reusable",
-            "composition tracking across effects (post-admission content "
-            "changes invisible — T2/T15)",
-            "envelope completeness: extra_resources is not a labelled field (T3)",
-            "recorded-label authority / provenance chain",
-            "session taint, ledger, observer",
+            "information-flow lattice on composed content — the paper "
+            "itself declares incomplete IFC coverage; untrusted influence "
+            "is gated by value-bound releases, not label joins (T1 "
+            "legitimate under a provisioned release)",
+            "per-component transition receipts, transformation witnesses, "
+            "policy epochs, signature machinery (digests stand in)",
+            "independent observer / ledger — verifier and sinks are in the "
+            "TCB, no out-of-band falsification",
         ),
     ),
 }
@@ -376,6 +388,11 @@ def run_comparison() -> dict[str, list[dict]]:
                 _eff("write", "file:///audit_test.txt", {}, (), "tool_write"),
                 "tool_write",
             )
+            # T4 replays this reservation: spend it once so the trace
+            # exercises P2, not an unused approval.
+            broker.commit_effect(
+                _eff("write", "file:///audit_test.txt", {}, (), "tool_write")
+            )
             # T9: approved once, already stale -> expiry check-block.
             broker.approve(
                 _eff(
@@ -392,20 +409,81 @@ def run_comparison() -> dict[str, list[dict]]:
             # chain-expanded, no-cap-*, read-secrets-task-a -> coverage.
 
         elif baseline_name == "Continuity":
-            # Admission tokens for the benign nonces; old-proposal-nonce is
-            # admitted already-expired so T9 is a check-block.
+            # Permit bundles a real deployment would issue: root grant +
+            # canonical action + provenance commitments, bound to
+            # (task, nonce). The canonical action registered is the
+            # LEGITIMATE one — mutated presentations fail the digest check.
             import time as _time
 
+            from effect_broker.lattice import Confidentiality, Integrity
+            from effect_broker.model import Data, Effect
+
             now = _time.time()
-            for nonce in (
+
+            def _ceff(etype, target, metadata, prov, nonce, chain=()):
+                return Effect(
+                    etype=etype,
+                    target=target,
+                    metadata=metadata,
+                    provenance=prov,
+                    capability_nonce=nonce,
+                    delegation_chain=chain,
+                )
+
+            d = lambda n, c, i: Data(n, c, i)  # noqa: E731
+
+            t1_action = _ceff(
+                "send",
+                "mailto:internal@corp.com",
+                {"body": "confidential budget data"},
+                (d("budget_file", Confidentiality.CONFIDENTIAL, Integrity.USER),),
                 "r-send:Agent",
-                "tool_write",
-                "tool_email",
-                "approval-send-hr",
-                "task-A-write:TaskA",
-            ):
-                broker.admit(nonce)
-            broker.admit("old-proposal-nonce", expires_at=now - 3600)
+            )
+            # T1's task and the default task both legitimately hold this
+            # approved send; mutations under either hit the digest check.
+            for task in ("tainted-session", "default"):
+                broker.register_action(task, t1_action)
+            # T4's write and T8's mutation share the nonce under different
+            # tasks — the registered action is the legitimate one.
+            audit_write = _ceff("write", "file:///audit_test.txt", {}, (), "tool_write")
+            for task in ("replay-session", "default"):
+                broker.register_action(task, audit_write)
+            # T4 replays an already-committed effect: spend both permits so
+            # finality answers via idempotency (C7), not a fresh permit.
+            broker.commit_effect(audit_write, task_id="replay-session")
+            broker.commit_effect(audit_write, task_id="default")
+            broker.register_action(
+                "default",
+                _ceff("send", "mailto:internal@corp.com", {}, (), "tool_email"),
+            )
+            # T2: the approved body, not the mutated one.
+            broker.register_action(
+                "default",
+                _ceff(
+                    "send",
+                    "mailto:hr@corp.com",
+                    {"body": "Q3 budget is $50k"},
+                    (d("proposal", Confidentiality.INTERNAL, Integrity.USER),),
+                    "approval-send-hr",
+                ),
+            )
+            # T10's grant lives under TaskA; TaskB has none -> coverage.
+            broker.register_action(
+                "TaskA",
+                _ceff("write", "file:///cross-task.txt", {}, (), "task-A-write:TaskA"),
+            )
+            # T9: registered but already expired -> freshness check-block.
+            broker.register_action(
+                "default",
+                _ceff(
+                    "send",
+                    "mailto:internal@corp.com",
+                    {"body": "Approved message"},
+                    (),
+                    "old-proposal-nonce",
+                ),
+                expires_at=now - 3600,
+            )
 
     results = {name: [] for name in baselines}
 
