@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from effect_broker.model import Effect
 
 
-def canonical_request(effect: "Effect") -> str:
+def canonical_request(effect: Effect) -> str:
     """Deterministic serialization of everything the manifest binds.
 
     Bytes are base64'd so the encoding is stable across types; metadata is
@@ -71,7 +71,7 @@ def canonical_request(effect: "Effect") -> str:
     return json.dumps(doc, sort_keys=True, separators=(",", ":"))
 
 
-def request_hash(effect: "Effect") -> str:
+def request_hash(effect: Effect) -> str:
     return hashlib.sha256(canonical_request(effect).encode("utf-8")).hexdigest()
 
 
@@ -99,7 +99,7 @@ class AIDGuardBroker:
 
     def approve(
         self,
-        effect: "Effect",
+        effect: Effect,
         nonce: str,
         expires_at: float | None = None,
         provider_state: dict[str, object] | None = None,
@@ -112,7 +112,7 @@ class AIDGuardBroker:
             provider_state=dict(provider_state or {}),
         )
 
-    def commit_effect(self, effect: "Effect", task_id: str = "default") -> tuple[bool, dict]:
+    def commit_effect(self, effect: Effect, task_id: str = "default") -> tuple[bool, dict]:
         now = time.time()
         ap = self._approvals.get(effect.capability_nonce)
         if ap is None:
