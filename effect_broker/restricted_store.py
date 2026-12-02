@@ -458,7 +458,7 @@ class RestrictedResourceStore:
             # in the subprocess. Same mandate, same verdict: a mode difference in
             # what a shim can call is a mode difference in what it can be trusted
             # with. Note the metadata ops are logged, never treated as content
-            # reads, so they never taint the session (PLAN_2 S4).
+            # reads, so they never taint the session.
             self.effects_log.append((effect.etype, f"file:{target_id}"))
             self.identity_log.append(all_targets_frozen)
             return True

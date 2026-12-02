@@ -160,7 +160,7 @@ def effect_to_dict(effect: Any) -> dict[str, Any]:
                 "confidentiality": d.confidentiality.name,
                 "integrity": d.integrity.name,
                 "content": d.content,
-                # PLAN_1 S4 / PLAN_2 S1: preserve provenance binding across IPC.
+                # Preserve provenance binding across IPC.
                 "provenance_id": d.provenance_id,
                 "scope_hash": d.scope_hash,
             }
@@ -256,7 +256,7 @@ def commit_to_dict(commit: Any) -> dict[str, Any]:
                 "expiry": commit.approved_request.expiry,
                 "task_id": commit.approved_request.task_id,
                 "granted_by": commit.approved_request.granted_by,
-                # PLAN_1 S4: preserve the immutable content binding for the
+                # Preserve the immutable content binding for the
                 # subprocess gate (content_hash must survive the IPC trip).
                 "content_hash": commit.approved_request.content_hash,
             }
@@ -453,7 +453,7 @@ def session_state_to_dict(session: Any) -> dict[str, Any]:
         "used": list(session.used),
         "revoked": list(session.revoked),
         "tainted": session.tainted,  # legacy flat bool (derived; kept for backcompat)
-        "tainted_resources": tainted_resources,  # PLAN_2 S2 — per-resource taint
+        "tainted_resources": tainted_resources,  # per-resource taint
         "live": session.live,
     }
 

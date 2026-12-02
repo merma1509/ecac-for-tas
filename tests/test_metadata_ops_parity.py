@@ -16,7 +16,7 @@ tool can be trusted with — and it made `RealFileShim.stat/exists/listdir`
 unusable in the same-process configuration that the tests use most.
 
 These ops mutate nothing, so the store records the audit entry and returns. They
-must never be confused with content reads: no taint (PLAN_2 S4).
+must never be confused with content reads: no taint.
 """
 
 from __future__ import annotations
@@ -101,7 +101,7 @@ class TestSameProcessMetadataOps:
         )
 
     def test_metadata_ops_do_not_taint(self, workspace: tuple[str, str, str]) -> None:
-        """PLAN_2 S4: metadata reveals no content, so it must not taint."""
+        """Metadata reveals no content, so it must not taint."""
         scope_dir, target, subdir = workspace
         os.chmod(target, 0o600)  # CONFIDENTIAL by permission bits
         broker = build()

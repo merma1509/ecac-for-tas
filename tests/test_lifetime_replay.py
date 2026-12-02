@@ -1,7 +1,6 @@
 """Regression: lifetime, revocation, and replay semantics (Fresh)
 
-These tests verify the Plan 1 §3 "Repair lifetime and replay semantics"
-requirement:
+These tests pin the lifetime, revocation, and replay invariants:
   - Lifetime: logical clock of task session, not wall-clock
   - Revocation: per-task list (does not affect other tasks)
   - Replay: per-task nonce set (same nonce cannot be used twice in task)

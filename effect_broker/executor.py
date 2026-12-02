@@ -656,7 +656,7 @@ class SubprocessExecutor:
             task.session.logical_time = update["logical_time"]
 
         # Sync taint state (critical for FlowOK in subsequent commits).
-        # PLAN_2 S2 — per-resource taint, mirrored from the subprocess (B). We
+        # Per-resource taint, mirrored from the subprocess (B). We
         # absorb the subprocess's _tainted_resources so A's per-resource records
         # stay in sync (a flat `tainted` bool would lose the resource granularity
         # that narrow declassification needs).

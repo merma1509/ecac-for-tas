@@ -30,7 +30,7 @@ FOUR-PREDICATE GATE (Auth ∧ FlowOK ∧ NoAmp ∧ Fresh):
   Auth    : static authorization — root-anchored + monotonic + bottom-scoped
             + task-bounded + exact (right, target, holder) match
   FlowOK  : IFC — provenance labels must not exceed task's flow_boundary.
-            CLAIM-CLEANUP (PLAN_3 S7): FlowOK is a STATIC label-flow
+            CLAIM-CLEANUP: FlowOK is a STATIC label-flow
             approximation, NOT causal dataflow analysis. It checks that the
             labels carried into an effect do not exceed the task boundary; it
             does not track per-byte dataflow through arbitrary program
@@ -42,7 +42,7 @@ FOUR-PREDICATE GATE (Auth ∧ FlowOK ∧ NoAmp ∧ Fresh):
   Fresh   : dynamic authorization — unexpired, unrevoked, not replayed
             (task-scoped logical clock; per-task used-nonce set)
 
-CLAIM-CLEANUP (PLAN_3 S7): The four-predicate gate provides REGRESSION
+CLAIM-CLEANUP: The four-predicate gate provides REGRESSION
 evidence, NOT a proof of confinement. Each predicate is a machine-checkable
 check on a fixed model; the invariant holds over the supplied/regression
 traces, but this is not a proof that no bypass exists in a live, adaptive
@@ -196,7 +196,7 @@ def derive_file_provenance(target: str) -> tuple[Confidentiality, Integrity]:
     # file:///etc/passwd -> /etc/passwd (correct), NOT etc/passwd (wrong)
 
     # Step 1: Try os.statx() (Linux with kernel >= 4.11).
-    # PLAN_2 S4 — reads the BITS via the single source of truth in statx.py,
+    # Reads the BITS via the single source of truth in statx.py,
     # so the broker never forks its own `1 << 0` / `1 << 1` constants.
     from .statx import STATX_ATTR_ENCRYPTED, STATX_ATTR_IMMUTABLE, try_statx_attributes
 
@@ -372,7 +372,7 @@ class EffectBroker:
         self._registry_strict: bool = False
         # L4: Send rate limiting per session (0 = unlimited)
         self._max_sends_per_session: int = 0
-        # PLAN_2 S3 — session-taint honest metrics (taint-rate + false-denial proxy)
+        # Session-taint honest metrics (taint-rate + false-denial proxy)
         self._taint_metrics: SessionTaintMetrics | None = SessionTaintMetrics()
         # Tracks tasks that have had a taint-blocked send, for the false-denial proxy.
         self._tasks_with_taint_block: set[str] = set()
@@ -720,12 +720,12 @@ class EffectBroker:
             task = self.tasks.get(target_task_id)
             if task is not None and task.session is not None and task.session.tainted:
                 if exception.from_label == "CONFIDENTIAL" and exception.etype in ("send", None):
-                    # PLAN_2 S2 — NARROW declassification: clear taint ONLY for the
+                    # NARROW declassification: clear taint ONLY for the
                     # file resources in exception.data_resources (safe default =
                     # clears nothing; {"*"} = all). Cross-task grants are guarded
                     # above and never clear another task's taint.
                     task.session.clear_taint(exception)
-                    # PLAN_2 S3 — false-denial proxy: if this task previously had at
+                    # False-denial proxy: if this task previously had at
                     # least one send blocked by taint, a declass on it now is evidence
                     # the conservative taint over-blocked a legitimate workflow.
                     m = self._taint_metrics
@@ -2046,7 +2046,7 @@ class EffectBroker:
         return self._ledger_backend.verify_all(authorized_records)
 
     def get_taint_metrics(self) -> dict[str, object] | None:
-        """Return session-taint accounting (PLAN_2 S3).
+        """Return session-taint accounting.
 
         Two DISTINCT signals are reported (never conflated):
           - taint_rate          : how often a read taints the session (cost signal)

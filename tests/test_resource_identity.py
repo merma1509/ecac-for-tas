@@ -1,6 +1,6 @@
 """Regression: resource identity — separate mailbox, sender, message, recipient
 
-These tests verify the Plan 1 §6 "Resource-identity regression" requirement.
+These tests pin the resource-identity invariants.
 
 Key invariants:
   - Same capability_nonce to same target = replay (Fresh BLOCKs)

@@ -1,6 +1,6 @@
-"""PLAN_2 security regression tests: S1-S4 (capability-scoped provenance,
-per-resource taint + narrow declass, honest taint metrics, statx DRY)
-plus PLAN_1/S4 IPC field preservation.
+"""Security regression tests: capability-scoped provenance,
+per-resource taint + narrow declass, honest taint metrics, statx DRY,
+plus IPC field preservation.
 """
 
 from __future__ import annotations
@@ -187,7 +187,7 @@ class TestNarrowDeclass:
     def test_empty_data_resources_clears_nothing(self) -> None:
         """SAFE DEFAULT: an empty data_resources declass must NOT clear taint.
 
-        Regression for the pre-PLAN_2 behavior where ANY declass cleared ALL
+        Regression for the earlier behavior where ANY declass cleared ALL
         session taint (which allowed over-broad declass to silently unblock).
         """
         broker = EffectBroker()
@@ -417,14 +417,14 @@ class TestStatxCentralization:
 
 
 # ---------------------------------------------------------------------------
-# PLAN_1 / S4 — IPC security-field preservation (effect + commit roundtrip)
+# IPC security-field preservation (effect + commit roundtrip)
 # ---------------------------------------------------------------------------
 class TestIpcSecurityFieldPreservation:
     def test_effect_roundtrip_preserves_scope_hash(self) -> None:
         """effect_to_dict -> dict_to_effect keeps provenance scope_hash.
 
         Without this, HIGH-integrity provenance loses its trust anchor when
-        crossing the IPC boundary (silent PLAN_1 S4 gap).
+        crossing the IPC boundary (a silent gap).
         """
         from effect_broker.executor_ipc import dict_to_effect, effect_to_dict
 

@@ -631,7 +631,7 @@ class TestSessionTaintInterEffectComposition:
             nonce="send-cap",
         )
 
-        # Session is taint-forced (read-secrets happened) — per-resource (PLAN_2 S2)
+        # Session is taint-forced (read-secrets happened) — per-resource
         task.session.taint_for_send(
             resource="file:///secrets", reason="read-confidential(file:///secrets)"
         )
@@ -661,7 +661,7 @@ class TestSessionTaintInterEffectComposition:
             additional_targets=frozenset(),
             etype="send",
             task_id="declass-test",
-            # PLAN_2 S2 NARROW declass: clears taint ONLY for this file resource.
+            # Narrow declass: clears taint ONLY for this file resource.
             data_resources=frozenset({"file:///secrets"}),
         )
 

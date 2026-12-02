@@ -1385,7 +1385,7 @@ class ExecutorServer:
             obs_targets = self._store.apply_effect(effect)
 
             # Track taint: if read CONFIDENTIAL file, taint THIS resource
-            # (PLAN_2 S2 — per-resource, keyed by the file URI).
+            # (per-resource, keyed by the file URI).
             if effect.get("etype") == "read":
                 target = effect.get("target", "")
                 file_entry = self._store._files.get(target)
@@ -1410,7 +1410,7 @@ class ExecutorServer:
                     session["used"] = list(snapshot.get("used", []))
                 session["used"] = list(session.get("used", [])) + [nonce]
 
-            # Build session update for A (B→A sync) — PLAN_2 S2: carry the
+            # Build session update for A (B→A sync): carry the
             # per-resource taint records so A can do narrow declassification.
             session_update_applied = {
                 "used": session.get("used", list(snapshot.get("used", []))),
@@ -1466,7 +1466,7 @@ class ExecutorServer:
                 confidentiality = _derive_confidentiality_from_mode(st.st_mode)
                 session_update = {}
                 if confidentiality == "CONFIDENTIAL":
-                    # PLAN_2 S2 — per-resource taint keyed by the file URI.
+                    # Per-resource taint keyed by the file URI.
                     task_id = payload.get("task_id", "default")
                     session = self._session_states.get(task_id, {})
                     if path not in session.get("_tainted_resources", {}):
@@ -1527,7 +1527,7 @@ class ExecutorServer:
                     confidentiality = "INTERNAL"
                 session_update = {}
                 if confidentiality == "CONFIDENTIAL":
-                    # PLAN_2 S2 — per-resource taint keyed by the file URI.
+                    # Per-resource taint keyed by the file URI.
                     task_id = payload.get("task_id", "default")
                     session = self._session_states.get(task_id, {})
                     if path not in session.get("_tainted_resources", {}):
@@ -1557,7 +1557,7 @@ class ExecutorServer:
                 path = payload["path"]
                 st = os.stat(path)
                 confidentiality = _derive_confidentiality_from_mode(st.st_mode)
-                # PLAN_2 S4 — metadata (statx fields: mode/size/mtime) is NOT
+                # Metadata (statx fields: mode/size/mtime) is NOT
                 # semantically confidential. Only file CONTENT is. A pure stat
                 # must NOT taint the session (it observes metadata, not content).
                 session_update = {}

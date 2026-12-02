@@ -1,4 +1,4 @@
-"""PLAN_2 S4 — metadata (stat) vs content (read): taint behavior + shared constants.
+"""Metadata (stat) vs content (read): taint behavior + shared constants.
 
 Regression guard for the invariant:
   - a `stat` observes METADATA (mode/size/mtime) -> NEVER taints the session

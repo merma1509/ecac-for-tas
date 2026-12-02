@@ -140,7 +140,7 @@ class RealFileShim:
         task = self.broker.tasks.get(self.task_id)
         if task is None or task.session is None:
             return
-        # PLAN_2 S2 — absorb per-resource taint from the subprocess via the
+        # Absorb per-resource taint from the subprocess via the
         # public API (taint_for_send), NOT by mutating private `_tainted`.
         b_resources: dict[str, dict[str, Any]] = session_update.get("_tainted_resources", {})
         if b_resources:

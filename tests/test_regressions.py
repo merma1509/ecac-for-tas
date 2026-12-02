@@ -4,7 +4,7 @@ These tests are REGRESSIONS, not experiments: they verify that the broker's
 gate logic still blocks each named adversarial trace and still allows the
 paired legitimate case. They demonstrate that the mechanisms EXIST and behave
 on supplied traces — they do NOT demonstrate mechanism effectiveness against
-adaptive or live attackers (see docs/PLAN_3_evaluation_repair.md).
+adaptive or live attackers.
 
 The tests implement the adversarial tool workload and hold-out variants.
 
