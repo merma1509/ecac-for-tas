@@ -370,6 +370,13 @@ class EffectBroker:
         # In permissive mode (default), unknown tools are allowed (limitation).
         self.tool_registry: "ToolRegistry | None" = None  # noqa: UP037, F821
         self._registry_strict: bool = False
+        # Opt-in strict policies.
+        # require_task_scoped_exceptions: declass/endorse grants must name a
+        # task_id; wildcard (task_id=None) grants are rejected at grant time.
+        # enforce_target_uniqueness: Fresh rejects a second commit that would
+        # mutate an (etype, target) pair this session already committed.
+        self._require_task_scoped_exceptions: bool = False
+        self._enforce_target_uniqueness: bool = False
         # L4: Send rate limiting per session (0 = unlimited)
         self._max_sends_per_session: int = 0
         # Session-taint honest metrics (taint-rate + false-denial proxy)
@@ -430,6 +437,23 @@ class EffectBroker:
         self.tool_registry = ToolRegistry(strict=strict)
         self._registry_strict = strict
         return self.tool_registry
+
+    def set_strict_policies(
+        self,
+        require_task_scoped_exceptions: bool = False,
+        enforce_target_uniqueness: bool = False,
+    ) -> None:
+        """Enable opt-in strict policies.
+
+        require_task_scoped_exceptions: every declass/endorse grant must carry
+            an explicit task_id. Wildcard grants (task_id=None, matching any
+            task) are rejected by grant_label_exception.
+        enforce_target_uniqueness: Fresh rejects an effect whose
+            (etype, target) pair was already committed in the same session —
+            two distinct nonces may not both mutate one target.
+        """
+        self._require_task_scoped_exceptions = require_task_scoped_exceptions
+        self._enforce_target_uniqueness = enforce_target_uniqueness
 
     def register_tool(self, declaration: ToolDeclaration) -> None:
         """Register a tool's declared capabilities.
@@ -706,6 +730,11 @@ class EffectBroker:
             )
         if exception.nonce in self.label_exceptions:
             raise ValueError(f"duplicate label exception nonce {exception.nonce}")
+        if self._require_task_scoped_exceptions and exception.task_id is None:
+            raise ValueError(
+                "label exception must name a task_id under "
+                "require_task_scoped_exceptions policy"
+            )
         self.label_exceptions[exception.nonce] = exception
 
         # ---- Session taint clearing (inter-effect composition) ----
@@ -1479,6 +1508,14 @@ class EffectBroker:
         if effect.capability_nonce in task.session.used:
             return False, f"replay(in_task={task.task_id})"
 
+        # Target uniqueness (opt-in): a second distinct nonce must not mutate
+        # a target this session already committed.
+        if (
+            self._enforce_target_uniqueness
+            and (effect.etype, effect.target) in task.session.committed_targets
+        ):
+            return False, f"target-replay(etype={effect.etype},target={effect.target})"
+
         return True, f"fresh(t_session={task.session.logical_time})"
 
     def _atomic_fresh_check(
@@ -1908,6 +1945,11 @@ class EffectBroker:
         applied = self.store.apply_effect(effect)
         if not applied:
             return False
+
+        # Record the committed (etype, target) pair so Fresh can enforce
+        # target uniqueness when that strict policy is enabled.
+        if task.session is not None:
+            task.session.committed_targets.add((effect.etype, effect.target))
 
         # ---- Session taint: taint the SPECIFIC read resource on CONFIDENTIAL read ----
         # per-resource taint (keyed by the file URI), not a global flag.

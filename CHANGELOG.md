@@ -137,6 +137,49 @@ whose current `pyproject.toml` version is `0.1.1`.
   `oracle.reconcile`, leaving `authorized_not_observed` and absent or non-file
   targets untouched.
 
+- **AID-Guard and CONTINUITY comparators rebuilt faithful to the actual
+  papers.** The earlier reduced models implemented mechanisms taken from a
+  mischaracterized description of CONTINUITY ("admission-time field-level
+  IFC" — the real paper, arXiv:2609.05269, is an assume–guarantee contract
+  framework with provenance commitments, transformation witnesses and
+  finality permits, and itself declares incomplete IFC coverage).
+  `baselines/mode_aidguard.py` now models arXiv:2608.21159 (canonical-request
+  binding at issuance, provider-state revalidation, P2 one-effect-per-
+  approval) and `mode_continuity.py` models the contract/finality-permit
+  mechanism. Under identical provisioning on the 20 adversarial traces:
+  ECAC blocks 20/20 by check; AID-Guard 19 (7 check, 12 coverage); CONTINUITY
+  19 (8 check, 11 coverage). Both allow only T1 — the composed-content case —
+  for reasons their own papers concede. `tests/test_stateful_broker_
+  comparators.py` (23 tests) pins each mechanism and each documented
+  blindness.
+
+- **Guarantee manifest and selective re-verification.** `guarantee_manifest`
+  maps 18 typed assumptions to the five guarantees; `invalidation` selects
+  the guarantees a change delta can affect. `change_experiments.run_change_
+  suite()` measures detection and wall-clock cost against three baselines
+  (full re-verification, a component-level conventional map, and naive
+  fingerprint matching — which misses both Falsifiability violations).
+  Manifest-directed selection matches full detection at a fraction of the
+  cost. The completeness theorem and its hypotheses are documented in the
+  internal `docs/GUARANTEE_INVALIDATION.md`.
+
+- **Opt-in strict policies** via `broker.set_strict_policies()`:
+  `require_task_scoped_exceptions` rejects wildcard `task_id=None`
+  declass/endorse grants at grant time; `enforce_target_uniqueness` makes
+  Fresh reject a second commit whose `(etype, target)` the session already
+  committed, even under a fresh nonce. Both default off.
+
+- **`LedgerVerdict.REPEATED_COMMIT`.** A nonce whose committed observations
+  exceed one-effect-per-authorization now returns a dedicated verdict — a
+  confirmed violation, distinct from UNKNOWN — handled explicitly in
+  `verify_all`.
+
+- **Transform-application verification for the decidable case.**
+  `register_derived_provenance` re-hashes IDENTITY outputs over a single
+  content-bound input and rejects forged dependency edges;
+  `DerivedProvenanceEntry.application_verified` distinguishes verified from
+  attested entries. Undeclared inputs remain the documented gap.
+
 ### Fixed
 
 - **A declass grant could bypass the integrity (Biba) check, and a

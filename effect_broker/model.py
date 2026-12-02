@@ -120,6 +120,11 @@ class DerivedProvenanceEntry:
     content_hash: str | None = None
     transform: str = ""
     parents: tuple[str, ...] = ()  # provenance_ids of all declared inputs
+    # True only when the declared transform's output was mechanically
+    # re-verified against its inputs at registration (IDENTITY with a
+    # content-bound input). False means the application is attested, not
+    # verified — the documented residual for non-decidable transforms.
+    application_verified: bool = False
 
 
 @dataclass
@@ -319,6 +324,11 @@ class Session:
         default_factory=dict, repr=False
     )
     _derived_counter: int = field(default=0, repr=False)
+
+    # (etype, target) pairs that have already committed in this session.
+    # Populated on every successful _apply_effect; consulted only when the
+    # broker runs with enforce_target_uniqueness enabled.
+    committed_targets: set[tuple[str, str]] = field(default_factory=set, repr=False)
 
     @property
     def live(self) -> bool:
@@ -576,9 +586,12 @@ class Session:
             data is still CONFIDENTIAL).
           - the output content hash binds the exact derived bytes.
 
-        What this does NOT do: verify the transform was actually applied, or
-        detect inputs the caller failed to declare. Undeclared inputs are the
-        documented composition gap; declared ones can no longer be relabelled.
+        What this does NOT do: detect inputs the caller failed to declare.
+        Undeclared inputs are the documented composition gap. For the one
+        mechanically decidable case — IDENTITY over a single content-bound
+        input — the output hash is re-verified against the input's recorded
+        hash, so a forged dependency edge fails loudly instead of passing as
+        attestation. Every other transform remains attested, not verified.
         """
         from .provenance_transforms import (
             ProvenanceEffect,
@@ -620,6 +633,29 @@ class Session:
         prov_id = f"derived:{self.session_id}:{self._derived_counter}"
         scope_hash = compute_scope_hash(capability) if capability is not None else "<none>"
         out_content = content if isinstance(content, str) else ""
+        out_hash = compute_content_hash(content)
+
+        # Mechanical re-verification, where decidable: IDENTITY over exactly
+        # one input whose provenance entry carries a bound content hash must
+        # reproduce those bytes. A mismatch means the declared edge does not
+        # describe the data — reject rather than attest a false dependency.
+        application_verified = False
+        if t is Transformation.IDENTITY and len(parent_ids) == 1:
+            pid = parent_ids[0]
+            pent = self._read_provenance.get(pid)
+            dent = self._derived_provenance.get(pid)
+            bound_hash = (
+                pent.content_hash if pent is not None
+                else dent.content_hash if dent is not None else None
+            )
+            if bound_hash is not None:
+                if out_hash != bound_hash:
+                    raise ValueError(
+                        f"IDENTITY transform output does not match input "
+                        f"{pid!r}: declared dependency edge is false"
+                    )
+                application_verified = True
+
         self._derived_provenance[prov_id] = DerivedProvenanceEntry(
             data=Data(
                 name=name,
@@ -630,9 +666,10 @@ class Session:
                 scope_hash=scope_hash,
             ),
             scope_hash=scope_hash,
-            content_hash=compute_content_hash(content),
+            content_hash=out_hash,
             transform=t.value,
             parents=tuple(parent_ids),
+            application_verified=application_verified,
         )
         return prov_id
 

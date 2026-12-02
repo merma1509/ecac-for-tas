@@ -112,6 +112,11 @@ class LedgerVerdict(Enum):
     CONFIRMED_COMMITTED = auto()  # effect reached state, authorized, observed
     CONFIRMED_BLOCKED = auto()  # effect attempted, authorization revoked, observed 0-state
     UNKNOWN = auto()  # cannot verify outcome (possible bypass)
+    # The effect demonstrably mutated external state more than once under
+    # repeated authorizations — a confirmed violation of
+    # one-effect-per-authorization, distinct from UNKNOWN (which means the
+    # outcome cannot be determined). Never a safe verdict.
+    REPEATED_COMMIT = auto()
 
 
 @dataclass(frozen=True)
@@ -597,6 +602,9 @@ class IndependentEffectLedger:
             AND no BLOCKED entries. The effect was applied and gate never rejected.
           - CONFIRMED_BLOCKED: ALL observations are BLOCKED (no committed entries).
             The effect was attempted but blocked at every attempt.
+          - REPEATED_COMMIT: committed observations outnumber what one
+            authorization-per-effect allows — the effect applied more than
+            once. A confirmed violation, never a safe verdict.
           - UNKNOWN: cannot determine outcome (possible bypass or ambiguous).
             Examples: auth without obs (possible bypass), obs without auth (unauthorized),
             obs_count > auth_count (over-observed — possible crash or bypass).
@@ -694,15 +702,11 @@ class IndependentEffectLedger:
             # A re-authorized replay has equal auth and committed counts, so
             # over-observed cannot see it: the effect still mutated external
             # state more than once. One authorization yields at most one
-            # commit — anything above that is a violation, never a clean
-            # CONFIRMED_COMMITTED.
+            # commit — anything above that is a confirmed violation, reported
+            # as REPEATED_COMMIT rather than UNKNOWN: the outcome is known,
+            # and it is not safe.
             if len(committed_entries) > 1:
-                return UnknownLedgerResult(
-                    reason=f"repeated-commit(task={task_id},nonce={nonce},"
-                    f"committed_count={len(committed_entries)}): "
-                    "effect applied more than once; "
-                    "one-effect-per-authorization violated"
-                )
+                return LedgerVerdict.REPEATED_COMMIT
             # A commit needs a measurement, not the executor's own assertion —
             # and the measurement must describe THIS operation. Evidence whose
             # targets do not intersect the committed observation's targets
@@ -805,6 +809,8 @@ class IndependentEffectLedger:
 
             if isinstance(verdict, UnknownLedgerResult):
                 failures.append(f"UNKNOWN({verdict.reason})")
+            elif verdict == LedgerVerdict.REPEATED_COMMIT:
+                failures.append(f"REPEATED_COMMIT(task={task_id},nonce={nonce})")
             elif verdict == LedgerVerdict.CONFIRMED_COMMITTED:
                 # Double-check: observed ⊆ authorized
                 obs_entries = self._observations.get(key, [])

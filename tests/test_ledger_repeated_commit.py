@@ -39,22 +39,19 @@ class TestRepeatedCommitIsNotClean:
         """THE HOLE: auth=2, committed=2 — equal counts, but applied twice."""
         led = _committed_ledger(auths=2, commits=2)
         verdict = led.verify("t", "n")
+        assert verdict is LedgerVerdict.REPEATED_COMMIT
         assert verdict is not LedgerVerdict.CONFIRMED_COMMITTED
-        assert isinstance(verdict, UnknownLedgerResult)
-        assert "repeated-commit" in verdict.reason
 
     def test_triple_commit_is_flagged(self) -> None:
         led = _committed_ledger(auths=3, commits=3)
-        verdict = led.verify("t", "n")
-        assert verdict is not LedgerVerdict.CONFIRMED_COMMITTED
-        assert isinstance(verdict, UnknownLedgerResult)
-        assert "committed_count=3" in verdict.reason
+        assert led.verify("t", "n") is LedgerVerdict.REPEATED_COMMIT
 
-    def test_repeated_commit_reason_names_the_violation(self) -> None:
+    def test_repeated_commit_is_a_verify_all_failure(self) -> None:
+        """The dedicated verdict must surface as a mediation failure, not
+        fall silently through verify_all's verdict dispatch."""
         led = _committed_ledger(auths=2, commits=2)
-        verdict = led.verify("t", "n")
-        assert isinstance(verdict, UnknownLedgerResult)
-        assert "one-effect-per-authorization" in verdict.reason
+        failures = led.verify_all({("t", "n"): frozenset({"x"})})
+        assert any("REPEATED_COMMIT" in f for f in failures)
 
 
 class TestLegitimateCasesStillConfirm:
