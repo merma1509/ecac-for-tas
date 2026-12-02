@@ -6,10 +6,11 @@ guarantees whose assumption set intersects the delta; reverify_plan() splits
 the manifest into what must be re-verified and what only needs a sentinel
 spot-check.
 
-Completeness contract (tested, not proven): for every change in the suite,
+The completeness theorem and its hypotheses are stated and proved in
+docs/GUARANTEE_INVALIDATION.md. Empirically: for every change in the suite,
 every guarantee a full re-run shows violated must appear in the invalidated
-set. A violation that survives selective re-verification means the manifest
-missed an assumption — the test fails loudly.
+set — a violation that selective re-verification would miss fails the test
+loudly, meaning the manifest missed an assumption.
 """
 
 from __future__ import annotations
@@ -27,6 +28,13 @@ ChangeDelta = frozenset[str]
 def invalidated_guarantees(change: ChangeDelta) -> frozenset[str]:
     """Guarantees that may no longer hold after `change`."""
     return guarantees_for_assumptions(touched_assumptions(change))
+
+
+def verdict_stable_under(change: ChangeDelta, guarantee: str) -> bool:
+    """The skip condition from the completeness theorem: `guarantee`'s
+    verdict is provably unchanged by `change` iff none of its support
+    assumptions is touched — given the manifest's dependency coverage."""
+    return guarantee not in invalidated_guarantees(change)
 
 
 def reverify_plan(change: ChangeDelta) -> tuple[frozenset[str], frozenset[str]]:

@@ -24,7 +24,11 @@ from effect_broker.guarantee_manifest import (
     guarantees_for_assumptions,
     touched_assumptions,
 )
-from effect_broker.invalidation import invalidated_guarantees, reverify_plan
+from effect_broker.invalidation import (
+    invalidated_guarantees,
+    reverify_plan,
+    verdict_stable_under,
+)
 
 
 class TestManifestIntegrity:
@@ -87,6 +91,26 @@ class TestInvalidationMapping:
         assert sentinel == frozenset({"Auth", "NoAmp", "Fresh", "Falsifiability"})
         assert must.isdisjoint(sentinel)
         assert must | sentinel == frozenset(MANIFEST)
+
+
+class TestStabilityPredicate:
+    """The completeness theorem's skip condition, as code: a guarantee is
+    stable under a change iff the change touches none of its support
+    assumptions (docs/GUARANTEE_INVALIDATION.md, given manifest coverage)."""
+
+    def test_stable_iff_not_invalidated(self) -> None:
+        delta = frozenset({"flow.transform_table", "fresh.nonce_store"})
+        for g in MANIFEST:
+            assert verdict_stable_under(delta, g) == (
+                g not in invalidated_guarantees(delta)
+            )
+
+    def test_untouched_guarantee_is_stable(self) -> None:
+        # Auth shares no assumptions with a transform-table change.
+        assert verdict_stable_under(frozenset({"flow.transform_table"}), "Auth")
+
+    def test_touched_guarantee_is_not_stable(self) -> None:
+        assert not verdict_stable_under(frozenset({"flow.transform_table"}), "FlowOK")
 
 
 class TestGuaranteeReport:
