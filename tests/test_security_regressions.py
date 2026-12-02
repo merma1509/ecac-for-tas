@@ -1,8 +1,8 @@
-"""Review remediation regressions
+"""Security regression tests
 
-These tests pin the security properties claimed by
-Each one was written AFTER observing the defect in the running code,
-so a failure here means a previously-real vulnerability has returned"""
+These tests pin security properties that were observed to be violated in
+running code. Each one was written AFTER observing the defect, so a failure
+here means a previously-real vulnerability has returned."""
 
 from __future__ import annotations
 

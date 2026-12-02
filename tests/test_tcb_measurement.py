@@ -79,7 +79,7 @@ class TestComposition:
         """Guard against the *next* module: anything the gate decides with belongs.
 
         The concrete form of "a defect here can swap accept and reject". If a
-        module is added and the gate calls into it, a reviewer must decide
+        module is added and the gate calls into it, a maintainer must decide
         explicitly whether it joins the TCB.
         """
         expected_minimum = {

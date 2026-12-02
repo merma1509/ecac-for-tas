@@ -1,9 +1,8 @@
 """Blackbox security property tests — verifying observable outcomes, not internal state.
 
-These tests address the reviewer's critique: "Some tests confirm the implementation's
-assumptions rather than the required security property."
-
-Each test verifies actual system behavior from external observation.
+Motivation: some tests confirm the implementation's assumptions rather than
+the required security property. Each test here verifies actual system
+behavior from external observation.
 """
 
 import pytest

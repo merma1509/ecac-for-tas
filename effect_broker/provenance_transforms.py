@@ -77,8 +77,8 @@ class Transformation(StrEnum):
     FORMAT = "format"
 
 
-#: The table. Each row states the effect and — crucially — WHY, so that a
-#: reviewer can check the reasoning rather than trust the verdict.
+#: The table. Each row states the effect and — crucially — WHY, so that the
+#: reasoning is inspectable rather than a bare verdict.
 PROVENANCE_TRANSFORMS: dict[Transformation, tuple[ProvenanceEffect, str]] = {
     Transformation.IDENTITY: (
         ProvenanceEffect.PRESERVED,

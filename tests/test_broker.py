@@ -1,4 +1,4 @@
-"""Regression tests encoding the Week-1 adversarial trace suite as assertions
+"""Regression tests encoding the adversarial trace suite as assertions
 
 Each test asserts the security outcome of an effect commit, so a regression
 in any predicate (Auth, FlowOK, NoAmp, Fresh) fails CI loudly

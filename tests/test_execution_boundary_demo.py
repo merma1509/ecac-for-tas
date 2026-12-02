@@ -1,6 +1,6 @@
 """Execution-boundary demonstration — runnable evidence, not prose.
 
-Two observations the professor's 'actual execution boundary' item asks for:
+Two observable properties of the execution boundary:
 
 A. Ledger falsifiability (same-process, portable): an authorization with no
    corresponding observation — i.e., a mutation that bypassed the executor —

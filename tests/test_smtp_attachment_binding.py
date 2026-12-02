@@ -1,6 +1,6 @@
-"""P3: attachments must be bound by the approval and survive the IPC boundary.
+"""Attachments must be bound by the approval and survive the IPC boundary.
 
-The reviewer's objection was narrow and testable: the canonical request listed
+The requirement is narrow and testable: the canonical request lists
 `attachments` as (name, digest) pairs, but nothing proved that a real send
 carried them or that a substituted blob was refused. Writing this test found
 that both were untrue:
