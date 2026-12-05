@@ -9,7 +9,11 @@
 #   ./dev.sh test       run pytest
 #   ./dev.sh run        run the trace suite
 #   ./dev.sh experiment run the adversarial workload (M1-M5 + H1-H3)
-#   ./dev.sh verify     assert trace outcomes (run + held-out + experiment)
+#   ./dev.sh held-out   run the 8 sealed held-out traces
+#   ./dev.sh comparative run the 20-trace baseline comparison
+#   ./dev.sh verify     full pipeline gate (install + lint + typecheck + test + evaluators)
+#   ./dev.sh eval       release eval gate assertions (verify_eval.sh)
+#   ./dev.sh format-check verify formatting is clean
 #   ./dev.sh clean      remove caches/build
 #   ./dev.sh doctor     environment status
 #   ./dev.sh shell      drop into a shell with the venv active
@@ -27,6 +31,10 @@ case "$TARGET" in
   test)      make test ;;
   run)       make run ;;
   experiment) make experiment ;;
+  held-out)  make held-out ;;
+  comparative) make comparative ;;
+  format-check) make format-check ;;
+  eval)      make eval ;;
   verify)    make all ;;
   clean)     make clean ;;
   doctor)    make doctor ;;
