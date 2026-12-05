@@ -5,7 +5,7 @@ to production.
 
 - **Project scope:** Effect-Complete Authority Confinement (ECAC) for LLM tool agents.
 - **Codebase:** `effect_broker/` (broker, model, enforcer, executors, baselines),
-  `tests/`, `bin/` evaluators, `docs/`.
+  `tests/`, `bin/` evaluators.
 - **Tooling:** `uv` (pinned via `uv.lock`, `--frozen`), `ruff` (lint + format),
   `mypy` (strict), `pytest`.
 
@@ -208,7 +208,7 @@ decision and credentials. Adding one is a deliberate change to `cd.yml`.
 | Gate assertions used by CI/CD        | `scripts/verify_*.sh`, `scripts/pr_checks.sh` |
 | Metrics / evaluation report          | `effect_broker/metrics.py`                    |
 | Tests                                | `tests/` (mirror `effect_broker/`)            |
-| Docs / proposal                      | `README.md`, `docs/`, `research_proposal.md`  |
+| Docs / proposal                      | `README.md`, `research_proposal.md`             |
 
 **Traces** live in `effect_broker/traces.py` and
 `effect_broker/baselines/traces.py` and are structured data (scenarios with

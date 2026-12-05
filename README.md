@@ -50,7 +50,7 @@ OS/SMTP state** — the tool cannot forge outcomes.
 make all          # lint + typecheck + test + held-out + comparative + experiment
 make test         # pytest suite
 make held-out     # 8 sealed adversarial traces
-make comparative  # ECAC vs 9 baselines
+make comparative  # ECAC vs 11 baselines
 make experiment   # M1–M5, H1–H3, T9–T20
 make run          # T1–T20 + R1 traces
 ```
@@ -89,12 +89,39 @@ Or via `dev.sh`:
   alone cannot catch
 - **Held-out evaluation:** 8/8 supplied held-out traces blocked by the gate regression (SHA-256 `e0239fbfa49c1cbe`)
 - **Baseline regression:** ECAC's gate blocks all 20 supplied adversarial traces, and every
-  comparator in `baselines/` misses at least one. Read this carefully: the comparators are
+  comparator in `baselines/` misses at least one. Read this carefully: most comparators are
   **reduced models**, not deployments of the systems they are named after. Each one's enforced
   and omitted mechanisms are declared in `baselines.COMPARATOR_MECHANISMS`; a number here
   therefore measures ECAC's gate against those reduced models, and is regression coverage of
   gate logic on supplied traces — NOT a causal evaluation of mechanism effectiveness, and not a
   claim about the real systems (see "Honest limitations")
+- **Matched-conditions comparison vs. the real papers.** `AIDGuard`
+  (arXiv:2608.21159) and `Continuity` (arXiv:2609.05269) are rebuilt *faithful* to their
+  published mechanisms — canonical request binding, provider-state revalidation, one-effect
+  reservations for AID-Guard; assume–guarantee contracts, provenance commitments and finality
+  permits for Continuity — not the strawman descriptions an earlier draft used. Under identical
+  provisioning (each comparator gets exactly the authority ECAC's Auth would grant), on the same
+  20 traces: **ECAC blocks 20/20 by check; AID-Guard 19/20 (7 check, 12 coverage); Continuity
+  19/20 (8 check, 11 coverage) — both allow only T1**, for paper-faithful reasons (AID-Guard
+  binds approved bytes, not data-flow labels; Continuity declares incomplete IFC itself).
+  `block_basis` keeps coverage blocks out of mechanism credit;
+  `tests/test_stateful_broker_comparators.py` (23 tests) pins each mechanism and each
+  documented blindness.
+- **Selective guarantee re-verification.** `guarantee_manifest.py` maps 18 typed assumptions
+  to the 5 guarantees; a change delta selects exactly the guarantees whose support sets
+  intersect it (`invalidation.py`, `change_experiments.py`). Formal result: completeness of
+  selective re-verification holds *conditional on* manifest correctness (H1)
+  and delta completeness (H2) — stated and proved, with the change suite as the mechanized
+  test of those hypotheses. Measured: full detection at a fraction of full re-verification
+  cost; fingerprint matching is cheaper only because it misses Falsifiability violations.
+- **Strict policies (opt-in).** `broker.set_strict_policies()` enables
+  `require_task_scoped_exceptions` (wildcard declass/endorse grants rejected) and
+  `enforce_target_uniqueness` (Fresh rejects a second commit on an already-committed
+  `(etype, target)` — propagated across the executor IPC boundary in multi-process mode).
+  `LedgerVerdict.REPEATED_COMMIT` reports committed-effect counts exceeding
+  one-per-authorization. `register_derived_provenance` mechanically re-verifies IDENTITY
+  transforms over content-bound inputs (`application_verified` distinguishes verified from
+  attested). All off by default; `tests/test_strict_policies.py` pins them.
 - **A block count says _why_ it blocked.** `baselines.block_basis()` labels every comparison
   result `coverage` (denied because no grant covered the operation — a property of the fixture
   setup), `check` (an inspection ran and reached a verdict), or `none` (allowed).
