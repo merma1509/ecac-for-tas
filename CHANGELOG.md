@@ -14,6 +14,15 @@ whose current `pyproject.toml` version is `0.1.1`.
 
 ### Changed
 
+- **Docs and dev tooling brought current with the post-review state.**
+  `README.md` now records the matched-conditions comparison against the
+  faithful AID-Guard/CONTINUITY rebuilds (ECAC 20/20 check; both comparators
+  allow only T1), the guarantee-manifest selective re-verification
+  contribution, and the opt-in strict policies — and the stale "9 baselines"
+  count is corrected to 11. `Makefile`/`dev.sh` expose the missing targets
+  (`held-out`, `comparative`, `eval`, `format-check`). `CONTRIBUTING.md` no
+  longer references the now-untracked `docs/` directory.
+
 - **The five non-blocking comparators now enforce their named mechanism
   .** CaMeL, PACT, ChainCaps, Cordon and ArgProv each
   returned `True` unconditionally: the docstring described a check that was
